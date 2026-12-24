@@ -1,0 +1,13 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.env
+.env.*
+*.sqlite
+*.sqlite-journal
+data/
+artifacts/
+# MITM CA private keys must never be committed
+*.key
+ca/
+.DS_Store
