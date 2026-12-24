@@ -11,13 +11,14 @@ import { Input } from "@/components/base/input/input";
 import { Textarea } from "@/components/base/textarea/textarea";
 import { api, bodyText, branchLabel, shortUrl, toB64, type Branch, type CloneEvent, type Policy, type Step } from "@/api";
 import { cx } from "@/utils/cx";
-import { Empty, Ms, SourceChip, StatusChip, usePoll } from "./bits";
+import { Empty, Hint, Ms, SourceChip, StatusChip, usePoll } from "./bits";
 
 type Answer = "recorded" | "live" | "edited";
 
 /** Fork step `step` of `branch` into a new live machine. */
 export function ForkDialog({ branch, step, onClose, onForked }: { branch: Branch; step: Step | null; onClose: () => void; onForked: (branchId: string) => void }) {
-  const [answer, setAnswer] = useState<Answer>("edited");
+  // a model call is most often asked again (a new attempt from the same moment); a tool call, edited
+  const [answer, setAnswer] = useState<Answer>(step?.kind === "llm" ? "live" : "edited");
   const [status, setStatus] = useState("200");
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
@@ -79,7 +80,7 @@ export function ForkDialog({ branch, step, onClose, onForked }: { branch: Branch
       <ModalHeader
         icon={RiGitBranchLine}
         title={`Fork at step #${step.seq}`}
-        description={`A new machine starts from the Point captured while call #${step.seq} (${step.method} ${shortUrl(step.url)}) was held. The agent wakes up still waiting for this answer.`}
+        description={`A new machine starts from the Point captured while call #${step.seq} (${step.method} ${shortUrl(step.url)}) was held: same files, same memory, same conversation. The agent wakes up still waiting for this answer. Choose what it gets.`}
       />
       <ModalBody className="flex flex-col gap-4">
         <SegmentedControl
@@ -90,9 +91,9 @@ export function ForkDialog({ branch, step, onClose, onForked }: { branch: Branch
             if (k) setAnswer(k as Answer);
           }}
         >
-          <SegmentedControlItem id="edited">Edit the answer</SegmentedControlItem>
+          <SegmentedControlItem id="live">{step.kind === "llm" ? "Ask again" : "Call it live"}</SegmentedControlItem>
           <SegmentedControlItem id="recorded">Same answer</SegmentedControlItem>
-          <SegmentedControlItem id="live">Call it live</SegmentedControlItem>
+          <SegmentedControlItem id="edited">Edit the answer</SegmentedControlItem>
         </SegmentedControl>
         {answer === "edited" ? (
           <div className="flex flex-col gap-3">
@@ -107,14 +108,20 @@ export function ForkDialog({ branch, step, onClose, onForked }: { branch: Branch
               isDisabled={loading}
               placeholder={loading ? "Loading the recorded answer…" : "(empty body)"}
               fieldClassName="font-mono"
-              hint="Starts from the recorded answer. Sent as JSON when it parses as JSON. Calls after this one go live."
+              hint={
+                step.kind === "llm"
+                  ? "Starts from the recorded answer. Change what the model said, or a tool call's name or input, and the agent acts on your version. Calls after this one go live."
+                  : "Starts from the recorded answer. Sent as JSON when it parses as JSON. Calls after this one go live."
+              }
             />
           </div>
         ) : (
           <p className="text-body-2-regular text-text-secondary">
             {answer === "recorded"
-              ? "Call #" + step.seq + " gets the recorded answer, and so does every later call that matches the recording (method, URL, body). The first one that doesn't goes live and is marked diverged."
-              : "Call #" + step.seq + " and everything after it go to the real upstream."}
+              ? `Call #${step.seq} gets the same answer again, and so does every later call that asks exactly what it asked before (method, URL and body). The first one that differs goes live and is marked diverged: that shows where the agent does something the answers don't explain.`
+              : step.kind === "llm"
+                ? `Claude is asked call #${step.seq} again, from this exact moment, and every call after it goes live too. You get a new attempt from here (a new rollout) to compare with the original. Live calls are billed to the host's API key.`
+                : `Call #${step.seq} and everything after it go to the real upstream again.`}
           </p>
         )}
         {error ? <p className="text-body-2-medium text-text-error-primary">{error}</p> : null}
@@ -153,6 +160,11 @@ export function DiffView({ branch, branches }: { branch: Branch; branches: Branc
 
   return (
     <div className="flex flex-col gap-4">
+      <p className="max-w-4xl text-body-2-regular text-text-secondary">
+        Step #1 of branch A sits next to step #1 of branch B, and so on. <span className="text-text-primary">request differs</span> means the agent asked
+        something else; <span className="text-text-primary">answer differs</span> means it asked the same thing and got a different answer. The first such row is
+        where the two stories part.
+      </p>
       <div className="flex flex-wrap items-end gap-4">
         <Select label="A (compare with)" selectedKey={other} onSelectionChange={(k) => setOther(String(k))} className="min-w-72">
           {others.map((b) => (
@@ -240,13 +252,27 @@ export function ClonePanel({ branchId }: { branchId: string }) {
       </p>
       <Table aria-label="Clone events" size="sm">
         <TableHeader>
-          <TableColumn isRowHeader>Generation</TableColumn>
-          <TableColumn>Was</TableColumn>
-          <TableColumn>Resent</TableColumn>
-          <TableColumn>Clock skew</TableColumn>
-          <TableColumn>Processes acked</TableColumn>
-          <TableColumn>Before resend</TableColumn>
-          <TableColumn>Clone safety</TableColumn>
+          <TableColumn isRowHeader>
+            <Hint label="Generation">How many times this branch's line has been cloned: 0 is the original machine, 1 its first fork, and so on.</Hint>
+          </TableColumn>
+          <TableColumn>
+            <Hint label="Was">The branch the machine belonged to before it woke up as a clone.</Hint>
+          </TableColumn>
+          <TableColumn>
+            <Hint label="Resent">The calls that were in flight when the Point was captured. The clone sends them again, under this branch's answers.</Hint>
+          </TableColumn>
+          <TableColumn>
+            <Hint label="Clock skew">How far the clone's clock was off when it woke. Above 250 ms, guestd steps it to the host's time.</Hint>
+          </TableColumn>
+          <TableColumn>
+            <Hint label="Processes acked">Agent processes that drew fresh randomness after the clone, out of those that asked to be told. All must answer before the call goes on.</Hint>
+          </TableColumn>
+          <TableColumn>
+            <Hint label="Before resend">Time from waking up to sending the pending call again: entropy, clock and every process's acknowledgement.</Hint>
+          </TableColumn>
+          <TableColumn>
+            <Hint label="Clone safety">off means a stock run, kept for the evaluation: forks of it repeat each other's random values.</Hint>
+          </TableColumn>
         </TableHeader>
         <TableBody items={ev.data}>
           {(e: CloneEvent) => (

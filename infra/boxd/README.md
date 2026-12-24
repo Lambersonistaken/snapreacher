@@ -73,3 +73,21 @@ Then:
 ```
 
 Keep `.virtax-state/` next to `cluster.toml`. It holds the cluster's secrets and the operator API key, and every later `up` needs it.
+
+## 5. The Anthropic API key, for the coding agent
+
+The key lives in one file on L2, readable by its owner only. snapreacherd loads it at start
+(`SNAPREACHER_SECRETS_FILE`, default `~/.snapreacher/secrets.env`) and logs only the variable names.
+The agent's machine never sees it: the agent sends the placeholder `snapreacher-placeholder`, and the
+gateway puts the real value into requests to `api.anthropic.com` only (`config/snapreacher.json`).
+Recorded requests have the header redacted and the value scrubbed from bodies.
+
+Get a key from the Claude Console (https://platform.claude.com, API keys), then on L2:
+
+```bash
+mkdir -p ~/.snapreacher && chmod 700 ~/.snapreacher
+read -rsp "Anthropic API key: " K && printf 'ANTHROPIC_API_KEY=%s\n' "$K" > ~/.snapreacher/secrets.env && unset K && chmod 600 ~/.snapreacher/secrets.env
+```
+
+`read -s` keeps the key off the screen and out of shell history. snapreacherd refuses to start if the
+file is readable by anyone else. Restart the gateway after changing it (`bench/coding-agent.sh` does).

@@ -1,6 +1,10 @@
 // Small shared pieces: polling, chips for step state, message viewer.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { RiInformationLine } from "@remixicon/react";
+import { Button as AriaButton } from "react-aria-components";
 import { Chip, type ChipColor } from "@/components/base/badges/chip";
+import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
+import { ScrollFade, useScrollFade } from "@/components/foundations/scroll-fade/scroll-fade";
 import { bodyText, type HttpMessage, type PolicyMode } from "@/api";
 import { cx } from "@/utils/cx";
 
@@ -112,16 +116,47 @@ export function MessageView({ title, message, note }: { title: string; message: 
           </dl>
         ) : null}
       </div>
-      <pre
-        dir="ltr"
-        className="max-h-80 overflow-auto rounded-xl border border-separator-border bg-background-secondary-default p-3 font-mono text-caption-1-regular whitespace-pre-wrap break-all text-text-primary"
-      >
-        {body.text || <span className="text-text-tertiary">(empty body)</span>}
-      </pre>
+      <ScrollCode className="max-h-80">{body.text || "(empty body)"}</ScrollCode>
     </div>
   );
 }
 
 export function Empty({ children }: { children: React.ReactNode }) {
   return <div className="flex min-h-40 items-center justify-center rounded-2xl border border-dashed border-separator-border p-6 text-center text-body-2-regular text-text-tertiary">{children}</div>;
+}
+
+/** A label with a small info button that explains it on hover or keyboard focus. */
+export function Hint({ label, children, className }: { label: React.ReactNode; children: React.ReactNode; className?: string }) {
+  return (
+    <span className={cx("inline-flex items-center gap-1", className)}>
+      {label}
+      <TooltipTrigger>
+        {/* a react-aria Button: TooltipTrigger wires hover and focus through it, a plain <button> never opens the tooltip */}
+        <AriaButton
+          aria-label={typeof label === "string" ? `About ${label}` : "More about this"}
+          className="rounded-full text-foreground-icon-tertiary outline-none hover:text-foreground-icon-secondary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+        >
+          <RiInformationLine className="size-3.5" />
+        </AriaButton>
+        <Tooltip className="max-w-72 text-start">{children}</Tooltip>
+      </TooltipTrigger>
+    </span>
+  );
+}
+
+/** Monospace text in a bounded scroll region, with the soft top edge once scrolled. Always LTR: it is code or data. */
+export function ScrollCode({ children, className }: { children: string; className?: string }) {
+  const fade = useScrollFade();
+  return (
+    <div className="relative overflow-hidden rounded-xl border border-separator-border bg-background-secondary-default">
+      <pre
+        dir="ltr"
+        onScroll={fade.onScroll}
+        className={cx("max-h-72 overflow-auto p-3 font-mono text-caption-1-regular whitespace-pre-wrap break-all text-text-primary", className)}
+      >
+        {children}
+      </pre>
+      <ScrollFade progress={fade.progress} surfaceClassName="from-background-secondary-default" />
+    </div>
+  );
 }

@@ -1,5 +1,7 @@
 // snapreacherd: the host process (docs/spec.md §4).
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { GatewayConfig } from "@snapreacher/core";
 import { MockProvider, VirtaxProvider, type ComputeProvider } from "@snapreacher/virtax-adapter";
 import { fileURLToPath } from "node:url";
@@ -14,8 +16,25 @@ const PROVIDER = process.env.SNAPREACHER_PROVIDER ?? "mock";
 const API_PORT = Number(process.env.SNAPREACHER_API_PORT ?? 7780);
 const REPO = fileURLToPath(new URL("../../../", import.meta.url));
 
-// Config holds rules only, never secret values: those stay in the host env (see SecretRule.env).
-const cfg = GatewayConfig.parse(process.env.SNAPREACHER_CONFIG ? JSON.parse(readFileSync(process.env.SNAPREACHER_CONFIG, "utf8")) : {});
+// Secret values: the host env, plus a KEY=value file that only this user can read. Only names are ever logged.
+const SECRETS_FILE = process.env.SNAPREACHER_SECRETS_FILE ?? join(homedir(), ".snapreacher", "secrets.env");
+if (existsSync(SECRETS_FILE)) {
+  if (statSync(SECRETS_FILE).mode & 0o077) {
+    console.error(`[snapreacherd] ${SECRETS_FILE} is readable by other users; run: chmod 600 ${SECRETS_FILE}`);
+    process.exit(1);
+  }
+  const names = [...readFileSync(SECRETS_FILE, "utf8").matchAll(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/gm)].map((m) => m[1]);
+  process.loadEnvFile(SECRETS_FILE);
+  console.error(`[snapreacherd] secrets loaded from ${SECRETS_FILE}: ${names.join(", ") || "(none)"}`);
+}
+
+// Config holds rules only, never secret values (see SecretRule.env). Default: config/snapreacher.json.
+const CONFIG = process.env.SNAPREACHER_CONFIG ?? (existsSync(`${REPO}config/snapreacher.json`) ? `${REPO}config/snapreacher.json` : undefined);
+const cfg = GatewayConfig.parse(CONFIG ? JSON.parse(readFileSync(CONFIG, "utf8")) : {});
+for (const env of new Set(cfg.secrets.map((r) => r.env))) {
+  const hosts = [...new Set(cfg.secrets.filter((r) => r.env === env).map((r) => r.host))].join(", ");
+  if (!process.env[env]) console.error(`[snapreacherd] ${env} is not set: calls to ${hosts} go out with the placeholder`);
+}
 
 let provider: ComputeProvider;
 if (PROVIDER === "mock") {

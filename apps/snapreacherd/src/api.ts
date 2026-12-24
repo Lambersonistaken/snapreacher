@@ -3,9 +3,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { z } from "zod";
-import { BranchPolicy, type HttpResponse } from "@snapreacher/core";
+import { BranchPolicy, type HttpRequest, type HttpResponse } from "@snapreacher/core";
 import { diffBranches } from "./diff.js";
 import { plainBody } from "./http.js";
+import { summarize, type StepSummary } from "./summary.js";
 import type { Orchestrator } from "./orchestrator.js";
 import type { Store } from "./store.js";
 
@@ -13,6 +14,22 @@ const Template = z.object({ agent: z.string().optional(), image: z.string().opti
 const Run = z.object({ templateId: z.string(), task: z.record(z.unknown()).default({}), cloneSafe: z.boolean().optional() });
 const Replay = z.object({ branchId: z.string() });
 const Fork = z.object({ branchId: z.string(), seq: z.number().int().positive(), policy: BranchPolicy.optional() });
+
+// Artifacts never change (content addressed), so a summary is worked out once per request/answer pair.
+const summaries = new Map<string, StepSummary>();
+function summaryOf(store: Store, reqSha: string, resSha: string | null): StepSummary {
+  const key = `${reqSha}:${resSha ?? ""}`;
+  let s = summaries.get(key);
+  if (!s) {
+    try {
+      s = summarize(store.getArtifact<HttpRequest>(reqSha), resSha ? store.getArtifact<HttpResponse>(resSha) : null);
+    } catch {
+      s = { ask: null, answer: null };
+    }
+    if (resSha) summaries.set(key, s); // a pending step's summary changes once its answer lands
+  }
+  return s;
+}
 
 async function body(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
@@ -56,10 +73,10 @@ export function startApi(store: Store, orch: Orchestrator, port: number, webDir?
       if (req.method === "GET" && url.pathname === "/runs") return send(res, 200, store.listRuns());
       if (req.method === "GET" && parts[0] === "runs" && parts[2] === "branches") return send(res, 200, store.branchesOf(parts[1]!));
       if (req.method === "GET" && parts[0] === "branches" && parts[2] === "steps") {
-        const steps = store.effectiveSteps(parts[1]!).map((s) => ({
-          ...s,
-          response_status: s.response_artifact ? store.getArtifact<HttpResponse>(s.response_artifact).status : null,
-        }));
+        const steps = store.effectiveSteps(parts[1]!).map((s) => {
+          const res = s.response_artifact ? store.getArtifact<HttpResponse>(s.response_artifact) : null;
+          return { ...s, response_status: res?.status ?? null, summary: summaryOf(store, s.request_artifact, s.response_artifact) };
+        });
         return send(res, 200, steps);
       }
       if (req.method === "GET" && parts[0] === "branches" && parts[2] === "clones") return send(res, 200, store.cloneEvents(parts[1]!));

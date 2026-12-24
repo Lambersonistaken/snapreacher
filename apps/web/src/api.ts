@@ -60,6 +60,8 @@ export interface Step {
   started_at: number;
   finished_at: number | null;
   inherited_from: string | null;
+  /** one line each: what the call was for, what came back (apps/snapreacherd/src/summary.ts) */
+  summary: { ask: string | null; answer: string | null };
 }
 
 export interface CloneReport {
@@ -128,6 +130,8 @@ export const api = {
   diff: (a: string, b: string) => call<BranchDiff>(`/diff?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`),
   fork: (branchId: string, seq: number, policy: Policy) =>
     call<{ branchId: string; machineId: string; forkMs: number }>("/forks", { method: "POST", body: JSON.stringify({ branchId, seq, policy }) }),
+  /** A file on a branch's machine, e.g. the agent's /opt/agent/result.json. */
+  file: (machineId: string, path: string) => call<{ path: string; content: string }>(`/machines/${encodeURIComponent(machineId)}/file?path=${encodeURIComponent(path)}`),
   replay: (branchId: string) => call<{ branchId: string; machineId: string; forkMs: number }>("/replays", { method: "POST", body: JSON.stringify({ branchId }) }),
 };
 
@@ -145,6 +149,21 @@ export function branchLabel(b: Branch): string {
   const tag = b.id.replace(/^br_/, "").slice(0, 4); // tells sibling forks apart
   if (b.fork_seq === 0) return `replay · ${tag}`;
   return `fork at #${b.fork_seq} · ${tag}`;
+}
+
+/** What a branch is, in one plain sentence. */
+export function describeBranch(b: Branch, all: Branch[]): string {
+  if (!b.parent_branch_id) return "The original run: every call went to the real upstream.";
+  const parent = all.find((x) => x.id === b.parent_branch_id);
+  const from = parent ? branchLabel(parent) : b.parent_branch_id;
+  const p = policyOf(b);
+  if (b.fork_seq === 0) {
+    return `A replay of ${from} from the start: calls that match the recording get the recorded answer, and the first one that doesn't goes live.`;
+  }
+  const at = `Forked from ${from} at step #${b.fork_seq}`;
+  if (p.mode === "edited") return `${at}. Step #${b.fork_seq} got your edited answer, and every call after it went ${p.then === "recorded" ? "to the recording while it matched" : "live"}.`;
+  if (p.mode === "recorded") return `${at}. Step #${b.fork_seq} got the same answer again, and later calls followed the recording until one no longer matched.`;
+  return `${at}. Step #${b.fork_seq} and every call after it were asked live again, from the same machine state.`;
 }
 
 /** Base64 to text. Recorded bodies are untrusted: they are only ever shown as text. */

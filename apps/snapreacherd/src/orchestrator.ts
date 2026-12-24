@@ -79,9 +79,8 @@ export class Orchestrator {
     await this.provider.writeFile(m.id, "/opt/snapreacher/ca/ca.pem", readFileSync(ca.cert));
     await this.provider.writeFile(m.id, "/opt/snapreacher/ca/ca.key", readFileSync(ca.key));
     await this.provider.exec(m.id, ["chmod", "600", "/opt/snapreacher/ca/ca.key"]);
-    for (const f of readdirSync(agentDir)) {
-      if (statSync(join(agentDir, f)).isFile()) await this.provider.writeFile(m.id, `/opt/agent/${f}`, readFileSync(join(agentDir, f)));
-    }
+    if (!existsSync(agentDir)) throw new Error(`no such agent: examples/${agent}`);
+    for (const f of agentFiles(agentDir)) await this.provider.writeFile(m.id, `/opt/agent/${f}`, readFileSync(join(agentDir, f)));
     await this.provider.writeFile(m.id, "/opt/snapreacher/env", `export SNAPREACHER_RUN=${runId}\nexport SNAPREACHER_BRANCH=${branchId}\n`);
     await this.provider.writeFile(m.id, "/opt/snapreacher/start", "");
     mark("install_ms", t0);
@@ -194,4 +193,20 @@ export class Orchestrator {
     ], { stdio: "ignore" });
     return { cert, key };
   }
+}
+
+/** Build inputs that stay on the host; everything else under examples/<agent>/ goes to /opt/agent/. */
+const HOST_ONLY = new Set(["src", "node_modules", "package.json", "tsconfig.json"]);
+
+/** The agent's files, relative to its directory, recursively. A bundled agent ships as agent.mjs plus its data. */
+export function agentFiles(dir: string, rel = ""): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(join(dir, rel)).sort()) {
+    if (name.startsWith(".") || name === "node_modules" || (!rel && HOST_ONLY.has(name))) continue;
+    const r = rel ? `${rel}/${name}` : name;
+    const st = statSync(join(dir, r));
+    if (st.isDirectory()) out.push(...agentFiles(dir, r));
+    else if (st.isFile()) out.push(r);
+  }
+  return out;
 }

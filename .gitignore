@@ -13,3 +13,5 @@ ca/
 .DS_Store
 __pycache__/
 *.pyc
+# built from examples/coding-agent/src by npm run build:guest
+examples/coding-agent/agent.mjs

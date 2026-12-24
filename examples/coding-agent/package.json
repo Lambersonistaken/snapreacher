@@ -1,0 +1,13 @@
+{
+  "name": "@snapreacher/coding-agent",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Example: a Claude coding agent that fixes failing tests, run under Snapreacher",
+  "scripts": {
+    "build": "esbuild src/agent.ts --bundle --platform=node --target=node22 --format=esm --outfile=agent.mjs --log-level=warning --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\""
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0"
+  }
+}

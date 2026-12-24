@@ -11,7 +11,8 @@
   "include": [
     "packages/*/src",
     "apps/*/src",
-    "guest/*/src"
+    "guest/*/src",
+    "examples/*/src"
   ],
   "exclude": [
     "apps/web"

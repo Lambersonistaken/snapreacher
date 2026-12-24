@@ -1,15 +1,18 @@
 // Snapreacher: runs, branch tree, step timeline, diff and clone safety on one page.
 // State lives in the URL hash (#run=<id>&branch=<id>&tab=<tab>), so a view can be linked.
 import { useEffect, useMemo, useState } from "react";
-import { RiArrowLeftRightLine, RiRestartLine, RiShieldCheckLine, RiTimeLine } from "@remixicon/react";
+import { RiArrowLeftRightLine, RiQuestionLine, RiRestartLine, RiShieldCheckLine, RiTimeLine } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
 import { Chip } from "@/components/base/badges/chip";
 import { Select, SelectItem } from "@/components/base/select/select";
 import { Tab, TabList, TabPanel, Tabs } from "@/components/base/tabs/tabs";
 import { TreeView, TreeViewItem } from "@/components/base/tree-view/tree-view";
 import { ThemeToggle } from "@/components/application/theme/theme-toggle";
-import { api, branchLabel, policyOf, type Branch, type Step } from "@/api";
+import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
+import { api, branchLabel, describeBranch, policyOf, type Branch, type Run, type Step } from "@/api";
 import { Empty, usePoll } from "./app/bits";
+import { Guide } from "./app/guide";
+import { Outcome } from "./app/outcome";
 import { ClonePanel, DiffView, ForkDialog } from "./app/panels";
 import { Timeline } from "./app/timeline";
 
@@ -28,8 +31,14 @@ export function App() {
   const [forkStep, setForkStep] = useState<Step | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [guide, setGuide] = useState(() => localStorage.getItem("snapreacher.guide") !== "hidden");
+  const showGuide = (on: boolean) => {
+    setGuide(on);
+    localStorage.setItem("snapreacher.guide", on ? "shown" : "hidden");
+  };
 
-  const runs = usePoll(() => api.runs(), 3000, []);
+  // a template's own run is the machine runs are forked from, not something to inspect
+  const runs = usePoll(async () => (await api.runs()).filter((r) => r.agent !== "template"), 3000, []);
   const branches = usePoll(runId ? () => api.branches(runId) : null, 2000, [runId]);
   const steps = usePoll(branchId ? () => api.steps(branchId) : null, 1500, [branchId]);
 
@@ -91,7 +100,7 @@ export function App() {
         <Select aria-label="Run" selectedKey={runId ?? null} onSelectionChange={(k) => { setRunId(String(k)); setBranchId(undefined); }} className="min-w-80" size="sm">
           {(runs.data ?? []).map((r) => (
             <SelectItem key={r.id} id={r.id}>
-              {r.id} · {r.agent ?? "agent"} · {new Date(r.created_at).toLocaleTimeString()}
+              {r.agent ?? "agent"} · {new Date(r.created_at).toLocaleTimeString()} · {r.id}
             </SelectItem>
           ))}
         </Select>
@@ -102,16 +111,30 @@ export function App() {
         ) : null}
         <div className="ms-auto flex items-center gap-2">
           {notice ? <span className="text-body-2-regular text-text-secondary">{notice}</span> : null}
-          <Button variant="secondary" size="small" leadingIcon={RiRestartLine} onClick={replay} disabled={!branch || busy}>
-            Replay from start
-          </Button>
+          <TooltipTrigger>
+            <Button variant="secondary" size="small" leadingIcon={RiRestartLine} onClick={replay} disabled={!branch || busy}>
+              Replay from start
+            </Button>
+            <Tooltip className="max-w-72">
+              Run the agent again from its very first moment, answering each call from this branch's recording. The first call the agent asks differently goes live:
+              that is where its behaviour depends on something other than the answers it got.
+            </Tooltip>
+          </TooltipTrigger>
+          {!guide ? (
+            <Button variant="ghost" size="small" leadingIcon={RiQuestionLine} onClick={() => showGuide(true)}>
+              How it works
+            </Button>
+          ) : null}
           <ThemeToggle appearance="segmented" size="small" />
         </div>
       </header>
 
+      {guide ? <Guide onClose={() => showGuide(false)} /> : null}
+      {run ? <TaskLine run={run} /> : null}
+
       {runs.data && !runs.data.length ? (
         <div className="px-6">
-          <Empty>No runs yet. Start one with POST /runs (see bench/e2e-toy.sh).</Empty>
+          <Empty>No runs yet. Build a template and start a run on it: bench/coding-agent.sh does both, for the Claude coding agent.</Empty>
         </div>
       ) : (
         <main className="grid gap-4 px-6 pb-8 lg:grid-cols-[300px_minmax(0,1fr)]">
@@ -127,7 +150,7 @@ export function App() {
           <section className="min-w-0 rounded-3xl border border-border-button-default bg-background-primary-default p-4">
             {branch ? (
               <>
-                <BranchHeader branch={branch} steps={steps.data} />
+                <BranchHeader branch={branch} branches={branches.data ?? []} steps={steps.data} />
                 <Tabs selectedKey={tab} onSelectionChange={(k) => setTab(k as TabKey)} className="mt-3">
                   <TabList aria-label="Views">
                     <Tab id="timeline" icon={RiTimeLine} count={steps.data?.length}>
@@ -175,7 +198,24 @@ export function App() {
   );
 }
 
-function BranchHeader({ branch, steps }: { branch: Branch; steps: Step[] | undefined }) {
+/** The task the run was given, when it says one. */
+function TaskLine({ run }: { run: Run }) {
+  let prompt: string | null = null;
+  try {
+    const t = JSON.parse(run.task ?? "{}") as { prompt?: string };
+    prompt = t.prompt ?? (run.agent === "coding-agent" ? "The tests in this project fail. Make them pass." : null);
+  } catch {
+    prompt = null;
+  }
+  if (!prompt) return null;
+  return (
+    <p className="px-6 pb-4 text-body-2-regular text-text-secondary">
+      <span className="text-body-2-semibold text-text-primary">Task</span> “{prompt}”
+    </p>
+  );
+}
+
+function BranchHeader({ branch, branches, steps }: { branch: Branch; branches: Branch[]; steps: Step[] | undefined }) {
   const p = policyOf(branch);
   const own = steps?.filter((s) => !s.inherited_from).length ?? 0;
   const inherited = (steps?.length ?? 0) - own;
@@ -190,6 +230,10 @@ function BranchHeader({ branch, steps }: { branch: Branch; steps: Step[] | undef
         {own} own step{own === 1 ? "" : "s"}
         {inherited ? `, ${inherited} inherited` : ""} · machine <span className="font-mono">{branch.machine_id ?? "—"}</span> · generation {branch.generation}
       </span>
+      <p className="w-full text-body-2-regular text-text-secondary">{describeBranch(branch, branches)}</p>
+      <div className="w-full pt-1">
+        <Outcome branch={branch} />
+      </div>
     </div>
   );
 }
