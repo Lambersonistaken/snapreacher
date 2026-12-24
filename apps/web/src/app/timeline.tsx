@@ -68,7 +68,7 @@ export function Timeline({ steps, onFork }: { steps: Step[] | undefined; onFork:
                 </span>
               </TableCell>
               <TableCell>
-                <span className="flex min-w-0 flex-col gap-0.5">
+                <span className="flex min-w-0 max-w-[18rem] flex-col gap-0.5">
                   <span className="flex min-w-0 items-center gap-2">
                     <KindChip kind={s.kind} />
                     <span className="font-mono text-caption-1-medium text-text-tertiary">{s.method}</span>
@@ -80,7 +80,7 @@ export function Timeline({ steps, onFork }: { steps: Step[] | undefined; onFork:
                 </span>
               </TableCell>
               <TableCell>
-                <span className="flex min-w-0 items-center gap-2">
+                <span className="flex min-w-0 max-w-[20rem] items-center gap-2">
                   <StatusChip status={s.response_status} />
                   {s.summary?.answer ? (
                     <span className="truncate text-body-2-regular text-text-primary" title={s.summary.answer}>

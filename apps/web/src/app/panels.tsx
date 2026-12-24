@@ -152,6 +152,10 @@ export function DiffView({ branch, branches }: { branch: Branch; branches: Branc
   const [other, setOther] = useState<string | null>(branch.parent_branch_id ?? others[0]?.id ?? null);
   useEffect(() => setOther(branch.parent_branch_id ?? others[0]?.id ?? null), [branch.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const diff = usePoll(other ? () => api.diff(other, branch.id) : null, 3000, [other, branch.id]);
+  // the one-line summaries say what each side did, which the URL alone does not
+  const otherSteps = usePoll(other ? () => api.steps(other) : null, 3000, [other]);
+  const thisSteps = usePoll(() => api.steps(branch.id), 3000, [branch.id]);
+  const said = (list: Step[] | undefined, seq: number) => list?.find((x) => x.seq === seq)?.summary?.answer ?? null;
   if (!others.length) return <Empty>Nothing to compare yet. Fork a step or replay the run first.</Empty>;
   const label = (id: string) => {
     const b = branches.find((x) => x.id === id);
@@ -195,22 +199,15 @@ export function DiffView({ branch, branches }: { branch: Branch; branches: Branc
                 <TableCell>
                   <span className="font-mono tabular-nums text-text-secondary">{r.seq}</span>
                 </TableCell>
-                <TableCell>{r.a ? <Side v={r.a} /> : <span className="text-text-tertiary">—</span>}</TableCell>
-                <TableCell>{r.b ? <Side v={r.b} /> : <span className="text-text-tertiary">—</span>}</TableCell>
+                <TableCell>{r.a ? <Side v={r.a} said={said(otherSteps.data, r.seq)} /> : <span className="text-text-tertiary">—</span>}</TableCell>
+                <TableCell>{r.b ? <Side v={r.b} said={said(thisSteps.data, r.seq)} /> : <span className="text-text-tertiary">—</span>}</TableCell>
                 <TableCell>
                   <Chip variant="subtle" color={VERDICT[r.verdict]!.color}>
                     {VERDICT[r.verdict]!.label}
                   </Chip>
                 </TableCell>
                 <TableCell>
-                  <span className="flex flex-col gap-0.5 font-mono text-caption-1-regular">
-                    {[...r.requestPaths.map((p) => `request ${p}`), ...r.responsePaths.map((p) => `answer ${p}`)].map((p) => (
-                      <span key={p} className="text-text-primary">
-                        {p}
-                      </span>
-                    ))}
-                    {r.headerPaths.length ? <span className="text-text-tertiary">{r.headerPaths.length} header(s) differ (ignored)</span> : null}
-                  </span>
+                  <Where r={r} />
                 </TableCell>
               </TableRow>
             )}
@@ -221,14 +218,36 @@ export function DiffView({ branch, branches }: { branch: Branch; branches: Branc
   );
 }
 
-function Side({ v }: { v: { method: string; url: string; status: number | null; source: Step["response_source"]; diverged: boolean } }) {
+function Side({ v, said }: { v: { method: string; url: string; status: number | null; source: Step["response_source"]; diverged: boolean }; said: string | null }) {
   return (
-    <span className="flex min-w-0 items-center gap-1.5">
+    <span className="flex min-w-0 max-w-72 items-center gap-1.5">
       <StatusChip status={v.status} />
       <SourceChip source={v.source} />
-      <span className="truncate font-mono text-caption-1-regular text-text-secondary" title={v.url}>
-        {v.method} {shortUrl(v.url)}
-      </span>
+      {said ? (
+        <span className="truncate text-caption-1-regular text-text-primary" title={said}>
+          {said}
+        </span>
+      ) : (
+        <span className="truncate font-mono text-caption-1-regular text-text-secondary" title={v.url}>
+          {v.method} {shortUrl(v.url)}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** The first two changed JSON paths, then a count; the full list is in the tooltip. */
+function Where({ r }: { r: { requestPaths: string[]; responsePaths: string[]; headerPaths: string[] } }) {
+  const all = [...r.requestPaths.map((p) => `request ${p}`), ...r.responsePaths.map((p) => `answer ${p}`)];
+  if (!all.length) return r.headerPaths.length ? <span className="text-caption-1-regular text-text-tertiary">headers only (ignored)</span> : null;
+  return (
+    <span className="flex max-w-56 flex-col gap-0.5 font-mono text-caption-1-regular" title={all.join("\n")}>
+      {all.slice(0, 2).map((p) => (
+        <span key={p} className="truncate text-text-primary">
+          {p}
+        </span>
+      ))}
+      {all.length > 2 ? <span className="text-text-tertiary">+{all.length - 2} more</span> : null}
     </span>
   );
 }
