@@ -1,0 +1,14 @@
+{
+  "name": "@snapreacher/guestd",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": { "snapreacher-guestd": "dist/main.js" },
+  "scripts": { "build": "tsc -b", "dev": "tsx src/main.ts" },
+  "dependencies": {
+    "@snapreacher/core": "*",
+    "mockttp": "^3.15.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": { "@types/ws": "^8.5.0" }
+}

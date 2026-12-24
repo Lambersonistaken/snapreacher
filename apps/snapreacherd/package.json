@@ -1,0 +1,15 @@
+{
+  "name": "@snapreacher/snapreacherd",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": { "build": "tsc -b", "dev": "tsx src/main.ts" },
+  "dependencies": {
+    "@snapreacher/core": "*",
+    "@snapreacher/virtax-adapter": "*",
+    "better-sqlite3": "^11.7.0",
+    "undici": "^7.2.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": { "@types/better-sqlite3": "^7.6.0", "@types/ws": "^8.5.0" }
+}

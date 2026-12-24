@@ -17,10 +17,13 @@
   "scripts": {
     "build": "npm run build --workspaces --if-present",
     "test": "vitest run",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -p tsconfig.json",
+    "gateway": "tsx --conditions=source apps/snapreacherd/src/main.ts",
+    "guestd": "tsx --conditions=source guest/guestd/src/main.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
     "typescript": "^5.7.0",
     "vitest": "^2.1.0"
   }

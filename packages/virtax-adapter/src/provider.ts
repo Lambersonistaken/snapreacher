@@ -29,6 +29,8 @@ export interface ComputeProvider {
   forkFromPoint(pointId: string, opts: MachineOpts): Promise<Machine>;
   setEgress(machineId: string, rules: EgressRule[]): Promise<void>;
   machineAddress(machineId: string): Promise<string>;
+  /** Which machine a guest-reported address belongs to (clone detection, docs/spec.md §6). */
+  machineIdForAddress(address: string): Promise<string | undefined>;
   deleteMachine(machineId: string): Promise<void>;
   deletePoint(pointId: string): Promise<void>;
 }
