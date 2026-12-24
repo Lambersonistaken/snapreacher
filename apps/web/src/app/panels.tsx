@@ -1,10 +1,10 @@
 // Fork dialog, branch diff and clone-safety panel.
 import { useEffect, useState } from "react";
-import { RiArrowGoBackLine } from "@remixicon/react";
+import { RiArrowGoBackLine, RiEditLine, RiRefreshLine, RiRepeatLine } from "@remixicon/react";
+import { Radio, RadioGroup } from "react-aria-components";
 import { Button } from "@/components/base/buttons/button";
 import { Chip } from "@/components/base/badges/chip";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "@/components/base/modal/modal";
-import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { Select, SelectItem } from "@/components/base/select/select";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "@/components/base/table/table";
 import { Input } from "@/components/base/input/input";
@@ -14,6 +14,12 @@ import { cx } from "@/utils/cx";
 import { Empty, Hint, Ms, SourceChip, StatusChip, usePoll } from "./bits";
 
 type Answer = "recorded" | "live" | "edited";
+
+const OPTIONS: { id: Answer; icon: typeof RiRefreshLine; title: string; text: string }[] = [
+  { id: "live", icon: RiRefreshLine, title: "Ask the model again", text: "A new attempt from the same moment. Uses your API key" },
+  { id: "recorded", icon: RiRepeatLine, title: "Same answer", text: "Plays the recording back. Free" },
+  { id: "edited", icon: RiEditLine, title: "Write the answer", text: "The agent goes on from your version" },
+];
 
 /** Fork step `step` of `branch` into a new live machine. */
 export function ForkDialog({ branch, step, onClose, onForked }: { branch: Branch; step: Step | null; onClose: () => void; onForked: (branchId: string) => void }) {
@@ -80,30 +86,44 @@ export function ForkDialog({ branch, step, onClose, onForked }: { branch: Branch
       <ModalHeader
         icon={RiArrowGoBackLine}
         title={`Restart from step ${step.seq}`}
-        description={
-          step.kind === "llm"
-            ? "A copy of the agent's computer starts at the exact moment of this call, files and all. The original run stays as it is. What should the model answer this time?"
-            : `A copy of the agent's computer starts at the exact moment of this call (${shortUrl(step.url)}). The original run stays as it is. What should come back?`
-        }
+        description="The agent's computer goes back to this moment. The original run is kept"
       />
       <ModalBody className="flex flex-col gap-4">
-        <SegmentedControl
-          aria-label="Answer for the restarted call"
-          selectedKeys={[answer]}
-          onSelectionChange={(keys) => {
-            const k = [...keys][0];
-            if (k) setAnswer(k as Answer);
-          }}
-        >
-          <SegmentedControlItem id="live">{step.kind === "llm" ? "Ask the model again" : "Call it again"}</SegmentedControlItem>
-          <SegmentedControlItem id="recorded">Same answer</SegmentedControlItem>
-          <SegmentedControlItem id="edited">Write the answer</SegmentedControlItem>
-        </SegmentedControl>
+        <RadioGroup aria-label="Answer for the restarted call" value={answer} onChange={(v) => setAnswer(v as Answer)} className="grid gap-2 sm:grid-cols-3">
+          {OPTIONS.map((o) => (
+            <Radio
+              key={o.id}
+              value={o.id}
+              className={({ isSelected, isFocusVisible, isHovered }) =>
+                cx(
+                  "flex cursor-pointer flex-col gap-2 rounded-xl border p-3 outline-none transition-colors",
+                  isSelected ? "border-text-primary bg-background-secondary-default" : "border-border-button-default",
+                  !isSelected && isHovered && "bg-background-primary-hover",
+                  isFocusVisible && "ring-2 ring-border-focus-ring",
+                )
+              }
+            >
+              {({ isSelected }) => (
+                <>
+                  <span className="flex items-center justify-between">
+                    <o.icon className="size-4 text-foreground-icon-secondary" aria-hidden />
+                    <span
+                      aria-hidden
+                      className={cx("size-3.5 rounded-full border", isSelected ? "border-4 border-text-primary" : "border-border-button-hover")}
+                    />
+                  </span>
+                  <span className="text-body-2-semibold text-text-primary">{o.id === "live" && step.kind !== "llm" ? "Call it again" : o.title}</span>
+                  <span className="text-caption-1-regular text-text-secondary">{o.id === "live" && step.kind !== "llm" ? "This call and the later ones go to the real API" : o.text}</span>
+                </>
+              )}
+            </Radio>
+          ))}
+        </RadioGroup>
         {answer === "edited" ? (
           <div className="flex flex-col gap-3">
             <Input label="Status" value={status} onChange={setStatus} inputMode="numeric" className="max-w-40" inputDir="ltr" />
             <Textarea
-              label="Body"
+              label={step.kind === "llm" ? "The model's answer" : "Body"}
               value={body}
               onChange={setBody}
               rows={10}
@@ -112,22 +132,10 @@ export function ForkDialog({ branch, step, onClose, onForked }: { branch: Branch
               isDisabled={loading}
               placeholder={loading ? "Loading the recorded answer…" : "(empty body)"}
               fieldClassName="font-mono"
-              hint={
-                step.kind === "llm"
-                  ? "This is the model's answer as it was recorded. Change what it says or which tool it calls; the agent continues from your version, and later calls go to the real model."
-                  : "Starts from the recorded answer. Later calls go live."
-              }
+              hint="Filled with the recorded answer. Later calls go to the real model"
             />
           </div>
-        ) : (
-          <p className="text-body-2-regular text-text-secondary">
-            {answer === "recorded"
-              ? "The model's recorded answer is given again, and so are the later ones, until the agent does something different. Useful to check the run is repeatable. Costs nothing."
-              : step.kind === "llm"
-                ? "The real model is asked the same question again, from the same moment. It may decide differently, so you get a second attempt to compare with the first. Uses your API key."
-                : "This call and the ones after it go to the real API again."}
-          </p>
-        )}
+        ) : null}
         {error ? <p className="text-body-2-medium text-text-error-primary">{error}</p> : null}
       </ModalBody>
       <ModalFooter>

@@ -99,12 +99,11 @@ export function App() {
         <div className="flex items-center gap-2.5">
           <Logo />
           <span className="text-title-3-semibold">Snapreacher</span>
-          <span className="text-body-2-regular text-text-tertiary">restart AI agent runs from any step</span>
         </div>
-        <Select aria-label="Run" selectedKey={runId ?? null} onSelectionChange={(k) => { setRunId(String(k)); setBranchId(undefined); }} className="min-w-80" size="sm">
+        <Select aria-label="Run" selectedKey={runId ?? null} onSelectionChange={(k) => { setRunId(String(k)); setBranchId(undefined); }} className="min-w-56" size="sm">
           {(runs.data ?? []).map((r) => (
             <SelectItem key={r.id} id={r.id}>
-              {r.agent ?? "agent"} · {new Date(r.created_at).toLocaleTimeString()} · {r.id}
+              {r.agent ?? "agent"} · {new Date(r.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
             </SelectItem>
           ))}
         </Select>
@@ -134,7 +133,6 @@ export function App() {
       </header>
 
       {guide ? <Guide onClose={() => showGuide(false)} /> : null}
-      {run ? <TaskLine run={run} /> : null}
 
       {runs.data && !runs.data.length ? (
         <div className="px-6">
@@ -154,7 +152,7 @@ export function App() {
           <section className="min-w-0 rounded-3xl border border-border-button-default bg-background-primary-default p-4">
             {branch ? (
               <>
-                <BranchHeader branch={branch} branches={branches.data ?? []} steps={steps.data} />
+                <BranchHeader branch={branch} branches={branches.data ?? []} steps={steps.data} run={run} />
                 <Tabs selectedKey={tab} onSelectionChange={(k) => setTab(k as TabKey)} className="mt-3">
                   <TabList aria-label="Views">
                     <Tab id="timeline" icon={RiTimeLine} count={steps.data?.length}>
@@ -213,22 +211,27 @@ function TaskLine({ run }: { run: Run }) {
   }
   if (!prompt) return null;
   return (
-    <p className="px-6 pb-4 text-body-2-regular text-text-secondary">
+    <p title={prompt} className="truncate text-body-2-regular text-text-secondary">
       <span className="text-text-tertiary">Task</span> “{prompt}”
     </p>
   );
 }
 
-function BranchHeader({ branch, branches, steps }: { branch: Branch; branches: Branch[]; steps: Step[] | undefined }) {
+function BranchHeader({ branch, branches, steps, run }: { branch: Branch; branches: Branch[]; steps: Step[] | undefined; run?: Run }) {
   const own = steps?.filter((s) => !s.inherited_from).length ?? 0;
   const inherited = (steps?.length ?? 0) - own;
   return (
-    <div className="flex flex-col gap-2 px-1">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <h1 className="text-title-3-semibold">{branchLabel(branch)}</h1>
-        <span className="text-body-2-regular text-text-secondary">{describeBranch(branch, branches)}</span>
+    <div className="flex flex-col gap-4 px-1">
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h1 className="text-title-3-semibold">{branchLabel(branch)}</h1>
+            <span className="text-body-2-regular text-text-secondary">{describeBranch(branch, branches)}</span>
+          </div>
+          {run ? <TaskLine run={run} /> : null}
+        </div>
         <TooltipTrigger>
-          <AriaButton className="ms-auto rounded font-mono text-caption-1-regular text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring">
+          <AriaButton className="mt-1 rounded font-mono text-caption-1-regular text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring">
             {own + inherited} step{own + inherited === 1 ? "" : "s"}
           </AriaButton>
           <Tooltip className="max-w-80 text-start">
