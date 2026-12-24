@@ -13,6 +13,8 @@ import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
 import { api, branchLabel, describeBranch, policyOf, type Branch, type Run, type Step } from "@/api";
 import { Empty, usePoll } from "./app/bits";
 import { Guide } from "./app/guide";
+import { Logo } from "./app/logo";
+import { StatusDot } from "@/components/base/badges/status-dot";
 import { Outcome } from "./app/outcome";
 import { ClonePanel, DiffView, ForkDialog } from "./app/panels";
 import { Timeline } from "./app/timeline";
@@ -94,7 +96,8 @@ export function App() {
   return (
     <div className="min-h-screen bg-background-full font-sans text-text-primary">
       <header className="flex flex-wrap items-center gap-4 px-6 pt-5 pb-4">
-        <div className="flex items-baseline gap-2">
+        <div className="flex items-center gap-2.5">
+          <Logo />
           <span className="text-title-3-semibold">Snapreacher</span>
           <span className="text-body-2-regular text-text-tertiary">restart AI agent runs from any step</span>
         </div>
@@ -106,9 +109,10 @@ export function App() {
           ))}
         </Select>
         {run ? (
-          <Chip variant="subtle" color={run.clone_safe ? "lime" : "rose"}>
-            clone safety {run.clone_safe ? "on" : "off"}
-          </Chip>
+          <span className="flex items-center gap-2 text-body-2-regular text-text-secondary">
+            <StatusDot color={run.clone_safe ? "green" : "yellow"} />
+            Clone safety {run.clone_safe ? "on" : "off"}
+          </span>
         ) : null}
         <div className="ms-auto flex items-center gap-2">
           {notice ? <span className="text-body-2-regular text-text-secondary">{notice}</span> : null}
@@ -257,7 +261,7 @@ function BranchTree({ branches, selected, onSelect }: { branches: Branch[]; sele
         trailingContent={
           // how a restart was answered; an original run needs no chip
           b.parent_branch_id ? (
-            <Chip variant="caption" color={p.mode === "edited" ? "purple" : p.mode === "recorded" ? "gray" : "blue"}>
+            <Chip variant="caption" color={p.mode === "edited" ? "purple" : "soft"}>
               {b.fork_seq === 0 ? "replay" : p.mode === "edited" ? "your answer" : p.mode === "recorded" ? "same answer" : "asked again"}
             </Chip>
           ) : null

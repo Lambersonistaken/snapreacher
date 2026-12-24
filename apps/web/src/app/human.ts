@@ -76,3 +76,14 @@ export function gotLine(t: LlmTurn): string | null {
       return `Stopped (${g.reason})`;
   }
 }
+
+/** The test score the agent just reported to the model, e.g. 7 of 9, when this turn carries test results. */
+export function testScore(t: LlmTurn): { passed: number; total: number } | null {
+  if (t.sent.kind !== "results") return null;
+  const last = t.sent.results.filter((r) => r.name === "run_tests").at(-1)?.last;
+  const m = last?.match(/(\d+)\s*\/\s*(\d+)\s+passed/);
+  if (!m) return null;
+  const passed = Number(m[1]);
+  const total = Number(m[2]);
+  return total > 0 && total <= 40 && passed <= total ? { passed, total } : null;
+}

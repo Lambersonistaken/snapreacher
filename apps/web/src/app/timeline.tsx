@@ -8,15 +8,18 @@ import { Button as AriaButton } from "react-aria-components";
 import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
 import { api, shortUrl, type Step } from "@/api";
 import { cx } from "@/utils/cx";
-import { Empty, Hint, MessageView, Ms, SourceChip, StatusChip, usePoll } from "./bits";
-import { gotLine, sentLine } from "./human";
+import { Empty, Hint, MessageView, Ms, SourceChip, StatusChip, TestMeter, usePoll } from "./bits";
+import { gotLine, sentLine, testScore } from "./human";
 import { asLlmTurn, LlmRequest, LlmResponse } from "./llm";
 
 /** "Agent sent" and "Answer" in plain words; the raw method and URL for a call that is not a model call. */
-function lines(s: Step): { sent: string; sub: string | null; got: string | null; mono: boolean } {
+function lines(s: Step): { sent: string; sub: string | null; got: string | null; mono: boolean; score: { passed: number; total: number } | null } {
   const t = s.summary?.turn;
-  if (t) return { sent: sentLine(t), sub: `turn ${t.turn}`, got: gotLine(t), mono: false };
-  return { sent: `${s.method} ${shortUrl(s.url)}`, sub: null, got: s.summary?.answer ?? null, mono: true };
+  if (t) {
+    const score = testScore(t);
+    return { sent: score ? "Test results" : sentLine(t), sub: `turn ${t.turn}`, got: gotLine(t), mono: false, score };
+  }
+  return { sent: `${s.method} ${shortUrl(s.url)}`, sub: null, got: s.summary?.answer ?? null, mono: true, score: null };
 }
 
 export function Timeline({ steps, onFork }: { steps: Step[] | undefined; onFork: (step: Step) => void }) {
@@ -79,8 +82,11 @@ export function Timeline({ steps, onFork }: { steps: Step[] | undefined; onFork:
                 </TableCell>
                 <TableCell>
                   <span className="flex min-w-0 max-w-64 flex-col gap-0.5">
-                    <span className={cx("truncate", l.mono ? "font-mono text-caption-1-regular text-text-secondary" : "text-body-2-regular")} title={l.sent}>
-                      {l.sent}
+                    <span className="flex min-w-0 items-center gap-3">
+                      <span className={cx("truncate", l.mono ? "font-mono text-caption-1-regular text-text-secondary" : "text-body-2-regular")} title={l.sent}>
+                        {l.sent}
+                      </span>
+                      {l.score ? <TestMeter {...l.score} /> : null}
                     </span>
                     {l.sub ? <span className="text-caption-1-regular text-text-tertiary">{l.sub}</span> : null}
                   </span>

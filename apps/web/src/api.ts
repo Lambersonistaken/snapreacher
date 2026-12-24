@@ -165,17 +165,17 @@ export function branchLabel(b: Branch): string {
 
 /** What a branch is, in one plain sentence. */
 export function describeBranch(b: Branch, all: Branch[]): string {
-  if (!b.parent_branch_id) return "The agent's original run.";
+  if (!b.parent_branch_id) return "The agent's original run";
   const parent = all.find((x) => x.id === b.parent_branch_id);
   const from = parent ? branchLabel(parent) : b.parent_branch_id;
   const p = policyOf(b);
   if (b.fork_seq === 0) {
-    return `${from[0]!.toUpperCase()}${from.slice(1)}, replayed from the start with its recorded answers.`;
+    return `${from[0]!.toUpperCase()}${from.slice(1)}, replayed from the start with its recorded answers`;
   }
   const at = `Restarted at step ${b.fork_seq} of ${from}`;
-  if (p.mode === "edited") return `${at}, with an answer you wrote.`;
-  if (p.mode === "recorded") return `${at}, with the same answer as before.`;
-  return `${at}; the model was asked again.`;
+  if (p.mode === "edited") return `${at}, with an answer you wrote`;
+  if (p.mode === "recorded") return `${at}, with the same answer as before`;
+  return `${at}; the model was asked again`;
 }
 
 /** Base64 to text. Recorded bodies are untrusted: they are only ever shown as text. */

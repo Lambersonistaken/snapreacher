@@ -268,7 +268,7 @@ export function LlmResponse({ res, note }: { res: AnthropicResponse | null; note
       )}
       {res.type === "message" ? (
         <div className="flex flex-wrap items-center gap-2 text-caption-1-regular text-text-tertiary">
-          <Chip variant="caption" color={res.stop_reason === "end_turn" || res.stop_reason === "stop" ? "lime" : res.stop_reason === "tool_use" || res.stop_reason === "tool_calls" ? "cyan" : "orange"}>
+          <Chip variant="caption" color={["end_turn", "stop", "tool_use", "tool_calls"].includes(res.stop_reason ?? "") ? "soft" : "orange"}>
             {res.stop_reason ?? "?"}
           </Chip>
           {u ? (

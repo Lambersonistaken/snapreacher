@@ -4,9 +4,9 @@ import { CloseButton } from "@/components/base/buttons/close-button";
 import { SourceChip } from "./bits";
 
 const IDEAS = [
-  { icon: RiCameraLensLine, title: "Every model call is a step.", text: "The agent's whole computer is saved just before it." },
-  { icon: RiArrowGoBackLine, title: "Restart from any step.", text: "The agent picks up from that exact moment, with any answer you choose." },
-  { icon: RiArrowLeftRightLine, title: "Compare runs", text: "to see where they went different ways." },
+  { icon: RiCameraLensLine, title: "Every model call is a step", text: "The agent's whole computer is saved just before it" },
+  { icon: RiArrowGoBackLine, title: "Restart from any step", text: "The agent picks up from that moment, with any answer you choose" },
+  { icon: RiArrowLeftRightLine, title: "Compare runs", text: "See where two runs went different ways" },
 ];
 
 export function Guide({ onClose }: { onClose: () => void }) {
@@ -15,10 +15,11 @@ export function Guide({ onClose }: { onClose: () => void }) {
       <div className="flex items-center gap-4">
         <ol className="grid flex-1 gap-3 md:grid-cols-3">
           {IDEAS.map(({ icon: Icon, title, text }) => (
-            <li key={title} className="flex items-center gap-3">
-              <Icon className="size-5 shrink-0 text-foreground-icon-secondary" aria-hidden />
-              <span className="text-body-2-regular text-text-secondary">
-                <span className="text-body-2-semibold text-text-primary">{title}</span> {text}
+            <li key={title} className="flex items-start gap-3">
+              <Icon className="mt-0.5 size-4 shrink-0 text-foreground-icon-secondary" aria-hidden />
+              <span className="flex flex-col gap-0.5">
+                <span className="text-body-2-semibold text-text-primary">{title}</span>
+                <span className="text-body-2-regular text-text-secondary">{text}</span>
               </span>
             </li>
           ))}

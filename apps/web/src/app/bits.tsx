@@ -55,7 +55,8 @@ const SOURCE: Record<PolicyMode, { color: ChipColor; label: string }> = {
 };
 
 export function SourceChip({ source }: { source: PolicyMode | null }) {
-  if (!source) return <Chip variant="subtle" color="soft">pending</Chip>;
+  if (!source) return <span className="text-body-2-regular text-text-tertiary">pending</span>;
+  if (source === "live") return <span className="text-body-2-regular text-text-secondary">model</span>;
   return (
     <Chip variant="subtle" color={SOURCE[source].color}>
       {SOURCE[source].label}
@@ -158,5 +159,25 @@ export function ScrollCode({ children, className }: { children: string; classNam
       </pre>
       <ScrollFade progress={fade.progress} surfaceClassName="from-background-secondary-default" />
     </div>
+  );
+}
+
+/** One cell per test, filled when it passes: the agent's progress at a glance. */
+export function TestMeter({ passed, total }: { passed: number; total: number }) {
+  const done = passed === total;
+  return (
+    <span className="flex items-center gap-2" aria-label={`${passed} of ${total} tests passed`}>
+      <span className="flex gap-0.5" aria-hidden>
+        {Array.from({ length: total }, (_, i) => (
+          <span
+            key={i}
+            className={cx("h-3 w-1.5 rounded-xs", i < passed ? (done ? "bg-status-lime-text" : "bg-text-primary") : "bg-foreground-icon-quaternary")}
+          />
+        ))}
+      </span>
+      <span className="font-mono text-caption-1-medium tabular-nums text-text-secondary">
+        {passed}/{total}
+      </span>
+    </span>
   );
 }
