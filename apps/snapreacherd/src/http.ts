@@ -69,6 +69,19 @@ const DECODERS: Record<string, (b: Buffer) => Buffer> = {
   br: (b) => zlib.brotliDecompressSync(b),
 };
 
+/** The body as plain bytes (content-encoding undone when known). */
+export function plainBody(m: HttpRequest | HttpResponse): Buffer {
+  const raw = Buffer.from(m.bodyB64, "base64");
+  const enc = (m.headers["content-encoding"] ?? "").toLowerCase().trim();
+  const dec = DECODERS[enc];
+  if (!dec) return raw;
+  try {
+    return dec(raw);
+  } catch {
+    return raw;
+  }
+}
+
 /**
  * Replace sensitive values in a body. Encoded bodies are decoded first, because
  * a secret in gzipped bytes would not match. If anything was replaced, the

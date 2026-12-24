@@ -42,5 +42,15 @@ echo "-- result"; result "$FM" | jq -c .
 echo "-- steps"
 curl -sf $API/branches/$FBR/steps | jq -r '.[] | "#\(.seq) \(.kind) \(.method) \(.url) → \(.response_status) [\(.response_source)] diverged=\(.diverged) hold=\(.hold_ms)ms"'
 
+echo "== replay main from the start (recorded answers while they match)"
+REP=$(j -X POST $API/replays -d "{\"branchId\":\"$BR\"}")
+echo "$REP" | jq -c .
+RBR=$(echo "$REP" | jq -r .branchId); RM=$(echo "$REP" | jq -r .machineId)
+echo "-- result"; result "$RM" | jq -c '{ok, runToken}'
+echo "-- diff main vs replay"
+curl -sf "$API/diff?a=$BR&b=$RBR" | jq -r '"first divergence: \(.firstDivergence)", (.rows[] | "#\(.seq) \(.verdict) \((.requestPaths + .responsePaths) | join(" "))")'
+echo "-- diff main vs edited fork"
+curl -sf "$API/diff?a=$BR&b=$FBR" | jq -r '"first divergence: \(.firstDivergence)", (.rows[] | "#\(.seq) \(.verdict) \((.requestPaths + .responsePaths) | join(" "))")'
+
 echo "== gateway log"
 grep -E 'clone|template|run |fork' "$HOME/snapreacherd.log" | tail -20

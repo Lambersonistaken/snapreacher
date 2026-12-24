@@ -38,4 +38,4 @@ const gateway = new Gateway(store, provider, cfg, { channelPort: CHANNEL_PORT })
 for (const id of (process.env.SNAPREACHER_ATTACH ?? "").split(",").filter(Boolean)) gateway.attach(id);
 if (PROVIDER === "mock") for (const entry of (process.env.SNAPREACHER_DEV_GUESTS ?? "").split(",").filter(Boolean)) gateway.attach(entry.split("=")[0]!);
 console.error(`[snapreacherd] provider=${PROVIDER} data=${DATA} checkpoint=${cfg.checkpoint}`);
-startApi(store, new Orchestrator(store, provider, gateway, { repoRoot: REPO, dataDir: DATA }), API_PORT);
+startApi(store, new Orchestrator(store, provider, gateway, { repoRoot: REPO, dataDir: DATA }), API_PORT, `${REPO}apps/web/dist`);

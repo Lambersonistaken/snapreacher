@@ -17,6 +17,16 @@ export interface BranchRow {
   created_at: number;
 }
 
+export interface RunRow {
+  id: string;
+  agent: string | null;
+  task: string | null;
+  template_point_id: string | null;
+  clone_safe: number;
+  status: string;
+  created_at: number;
+}
+
 export interface StepRow {
   id: string;
   branch_id: string;
@@ -91,6 +101,11 @@ export class Store {
     } catch {
       /* already there */
     }
+    try {
+      this.db.exec("ALTER TABLE runs ADD COLUMN clone_safe INTEGER NOT NULL DEFAULT 1");
+    } catch {
+      /* already there */
+    }
   }
 
   // ---------- artifacts ----------
@@ -112,12 +127,16 @@ export class Store {
   }
 
   // ---------- runs & branches ----------
-  createRun(opts: { id?: string; agent?: string; task?: string; templatePointId?: string }): string {
+  createRun(opts: { id?: string; agent?: string; task?: string; templatePointId?: string; cloneSafe?: boolean }): string {
     const id = opts.id ?? `run_${randomUUID().slice(0, 12)}`;
     this.db
-      .prepare("INSERT INTO runs (id, agent, task, template_point_id, created_at) VALUES (?, ?, ?, ?, ?)")
-      .run(id, opts.agent ?? null, opts.task ?? null, opts.templatePointId ?? null, Date.now());
+      .prepare("INSERT INTO runs (id, agent, task, template_point_id, clone_safe, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(id, opts.agent ?? null, opts.task ?? null, opts.templatePointId ?? null, opts.cloneSafe === false ? 0 : 1, Date.now());
     return id;
+  }
+
+  getRun(id: string): RunRow | undefined {
+    return this.db.prepare("SELECT * FROM runs WHERE id = ?").get(id) as RunRow | undefined;
   }
 
   createBranch(opts: {
@@ -174,6 +193,21 @@ export class Store {
     const keys = Object.keys(patch);
     if (!keys.length) return;
     this.db.prepare(`UPDATE steps SET ${keys.map((k) => `${k} = @${k}`).join(", ")} WHERE id = @id`).run({ ...patch, id });
+  }
+
+  /**
+   * The steps a branch has seen, in order: a fork of step k inherits steps 1..k-1
+   * from its parent (they happened before the fork), then has its own.
+   */
+  effectiveSteps(branchId: string): Array<StepRow & { inherited_from: string | null }> {
+    const b = this.getBranch(branchId);
+    if (!b) return [];
+    const own = this.steps(branchId).map((s) => ({ ...s, inherited_from: null as string | null }));
+    if (!b.parent_branch_id || b.fork_seq === null || b.fork_seq <= 1) return own;
+    const inherited = this.effectiveSteps(b.parent_branch_id)
+      .filter((s) => s.seq < b.fork_seq!)
+      .map((s) => ({ ...s, inherited_from: s.inherited_from ?? b.parent_branch_id }));
+    return [...inherited, ...own];
   }
 
   steps(branchId: string): StepRow[] {

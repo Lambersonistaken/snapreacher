@@ -20,7 +20,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "gateway": "tsx --conditions=source apps/snapreacherd/src/main.ts",
     "guestd": "tsx --conditions=source guest/guestd/src/main.ts",
-    "build:guest": "esbuild guest/guestd/src/main.ts --bundle --platform=node --target=node22 --format=cjs --conditions=source --outfile=guest/image/dist/guestd.cjs --log-level=warning"
+    "build:guest": "esbuild guest/guestd/src/main.ts --bundle --platform=node --target=node22 --format=cjs --conditions=source --outfile=guest/image/dist/guestd.cjs --log-level=warning",
+    "build:web": "npm run build -w @snapreacher/web"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

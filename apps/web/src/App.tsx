@@ -1,0 +1,239 @@
+// Snapreacher: runs, branch tree, step timeline, diff and clone safety on one page.
+// State lives in the URL hash (#run=<id>&branch=<id>&tab=<tab>), so a view can be linked.
+import { useEffect, useMemo, useState } from "react";
+import { RiArrowLeftRightLine, RiRestartLine, RiShieldCheckLine, RiTimeLine } from "@remixicon/react";
+import { Button } from "@/components/base/buttons/button";
+import { Chip } from "@/components/base/badges/chip";
+import { Select, SelectItem } from "@/components/base/select/select";
+import { Tab, TabList, TabPanel, Tabs } from "@/components/base/tabs/tabs";
+import { TreeView, TreeViewItem } from "@/components/base/tree-view/tree-view";
+import { ThemeToggle } from "@/components/application/theme/theme-toggle";
+import { api, branchLabel, policyOf, type Branch, type Step } from "@/api";
+import { Empty, usePoll } from "./app/bits";
+import { ClonePanel, DiffView, ForkDialog } from "./app/panels";
+import { Timeline } from "./app/timeline";
+
+type TabKey = "timeline" | "diff" | "clones";
+
+function readHash(): { run?: string; branch?: string; tab?: TabKey } {
+  const p = new URLSearchParams(location.hash.slice(1));
+  return { run: p.get("run") ?? undefined, branch: p.get("branch") ?? undefined, tab: (p.get("tab") as TabKey) ?? undefined };
+}
+
+export function App() {
+  const initial = readHash();
+  const [runId, setRunId] = useState<string | undefined>(initial.run);
+  const [branchId, setBranchId] = useState<string | undefined>(initial.branch);
+  const [tab, setTab] = useState<TabKey>(initial.tab ?? "timeline");
+  const [forkStep, setForkStep] = useState<Step | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const runs = usePoll(() => api.runs(), 3000, []);
+  const branches = usePoll(runId ? () => api.branches(runId) : null, 2000, [runId]);
+  const steps = usePoll(branchId ? () => api.steps(branchId) : null, 1500, [branchId]);
+
+  // default selections: newest run, its first branch
+  useEffect(() => {
+    if (!runId && runs.data?.length) setRunId(runs.data[0]!.id);
+  }, [runs.data, runId]);
+  useEffect(() => {
+    // only when nothing is selected: a branch just made by a fork or replay is not in the list until the next poll
+    if (branches.data?.length && !branchId) setBranchId(branches.data[0]!.id);
+  }, [branches.data, branchId]);
+  useEffect(() => {
+    const p = new URLSearchParams();
+    if (runId) p.set("run", runId);
+    if (branchId) p.set("branch", branchId);
+    p.set("tab", tab);
+    history.replaceState(null, "", `#${p}`);
+  }, [runId, branchId, tab]);
+
+  // links and the back button change the hash: follow them
+  useEffect(() => {
+    const onHash = () => {
+      const h = readHash();
+      if (h.run) setRunId(h.run);
+      if (h.branch) setBranchId(h.branch);
+      if (h.tab) setTab(h.tab);
+    };
+    addEventListener("hashchange", onHash);
+    return () => removeEventListener("hashchange", onHash);
+  }, []);
+
+  const branch = branches.data?.find((b) => b.id === branchId);
+  const run = runs.data?.find((r) => r.id === runId);
+
+  const replay = async () => {
+    if (!branch) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const r = await api.replay(branch.id);
+      branches.reload();
+      setBranchId(r.branchId);
+      setTab("diff");
+      setNotice(`Replay started from the template Point in ${r.forkMs} ms.`);
+    } catch (e) {
+      setNotice((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-background-full font-sans text-text-primary">
+      <header className="flex flex-wrap items-center gap-4 px-6 pt-5 pb-4">
+        <div className="flex items-baseline gap-2">
+          <span className="text-title-3-semibold">Snapreacher</span>
+          <span className="text-body-2-regular text-text-tertiary">time travel for agents, on Virtax</span>
+        </div>
+        <Select aria-label="Run" selectedKey={runId ?? null} onSelectionChange={(k) => { setRunId(String(k)); setBranchId(undefined); }} className="min-w-80" size="sm">
+          {(runs.data ?? []).map((r) => (
+            <SelectItem key={r.id} id={r.id}>
+              {r.id} · {r.agent ?? "agent"} · {new Date(r.created_at).toLocaleTimeString()}
+            </SelectItem>
+          ))}
+        </Select>
+        {run ? (
+          <Chip variant="subtle" color={run.clone_safe ? "lime" : "rose"}>
+            clone safety {run.clone_safe ? "on" : "off"}
+          </Chip>
+        ) : null}
+        <div className="ms-auto flex items-center gap-2">
+          {notice ? <span className="text-body-2-regular text-text-secondary">{notice}</span> : null}
+          <Button variant="secondary" size="small" leadingIcon={RiRestartLine} onClick={replay} disabled={!branch || busy}>
+            Replay from start
+          </Button>
+          <ThemeToggle appearance="segmented" size="small" />
+        </div>
+      </header>
+
+      {runs.data && !runs.data.length ? (
+        <div className="px-6">
+          <Empty>No runs yet. Start one with POST /runs (see bench/e2e-toy.sh).</Empty>
+        </div>
+      ) : (
+        <main className="grid gap-4 px-6 pb-8 lg:grid-cols-[300px_minmax(0,1fr)]">
+          <aside className="h-max rounded-3xl border border-border-button-default bg-background-primary-default p-3">
+            <h2 className="px-2 pt-1 pb-2 text-headline-semibold">Branches</h2>
+            {branches.data ? (
+              <BranchTree branches={branches.data} selected={branchId} onSelect={(id) => setBranchId(id)} />
+            ) : (
+              <Empty>{branches.error ?? "Loading…"}</Empty>
+            )}
+          </aside>
+
+          <section className="min-w-0 rounded-3xl border border-border-button-default bg-background-primary-default p-4">
+            {branch ? (
+              <>
+                <BranchHeader branch={branch} steps={steps.data} />
+                <Tabs selectedKey={tab} onSelectionChange={(k) => setTab(k as TabKey)} className="mt-3">
+                  <TabList aria-label="Views">
+                    <Tab id="timeline" icon={RiTimeLine} count={steps.data?.length}>
+                      Timeline
+                    </Tab>
+                    <Tab id="diff" icon={RiArrowLeftRightLine}>
+                      Diff
+                    </Tab>
+                    <Tab id="clones" icon={RiShieldCheckLine}>
+                      Clone safety
+                    </Tab>
+                  </TabList>
+                  <TabPanel id="timeline" className="pt-4">
+                    <Timeline steps={steps.data} onFork={setForkStep} />
+                  </TabPanel>
+                  <TabPanel id="diff" className="pt-4">
+                    <DiffView branch={branch} branches={branches.data ?? []} />
+                  </TabPanel>
+                  <TabPanel id="clones" className="pt-4">
+                    <ClonePanel branchId={branch.id} />
+                  </TabPanel>
+                </Tabs>
+              </>
+            ) : (
+              <Empty>Pick a run.</Empty>
+            )}
+          </section>
+        </main>
+      )}
+
+      {branch && forkStep ? (
+        <ForkDialog
+          branch={branch}
+          step={forkStep}
+          onClose={() => setForkStep(null)}
+          onForked={(id) => {
+            setForkStep(null);
+            branches.reload();
+            setBranchId(id);
+            setTab("timeline");
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function BranchHeader({ branch, steps }: { branch: Branch; steps: Step[] | undefined }) {
+  const p = policyOf(branch);
+  const own = steps?.filter((s) => !s.inherited_from).length ?? 0;
+  const inherited = (steps?.length ?? 0) - own;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
+      <h1 className="text-title-3-semibold">{branchLabel(branch)}</h1>
+      <span className="font-mono text-caption-1-regular text-text-tertiary">{branch.id}</span>
+      <Chip variant="subtle" color={p.mode === "edited" ? "purple" : p.mode === "recorded" ? "gray" : "blue"}>
+        {p.mode}
+      </Chip>
+      <span className="text-body-2-regular text-text-secondary">
+        {own} own step{own === 1 ? "" : "s"}
+        {inherited ? `, ${inherited} inherited` : ""} · machine <span className="font-mono">{branch.machine_id ?? "—"}</span> · generation {branch.generation}
+      </span>
+    </div>
+  );
+}
+
+function BranchTree({ branches, selected, onSelect }: { branches: Branch[]; selected?: string; onSelect: (id: string) => void }) {
+  const children = useMemo(() => {
+    const m = new Map<string | null, Branch[]>();
+    for (const b of branches) {
+      const k = b.parent_branch_id && branches.some((x) => x.id === b.parent_branch_id) ? b.parent_branch_id : null;
+      m.set(k, [...(m.get(k) ?? []), b]);
+    }
+    return m;
+  }, [branches]);
+  const render = (b: Branch): React.ReactNode => {
+    const p = policyOf(b);
+    return (
+      <TreeViewItem
+        key={b.id}
+        id={b.id}
+        label={branchLabel(b)}
+        icon={null}
+        trailingContent={
+          <Chip variant="caption" color={p.mode === "edited" ? "purple" : p.mode === "recorded" ? "gray" : "blue"}>
+            {p.mode}
+          </Chip>
+        }
+      >
+        {(children.get(b.id) ?? []).map(render)}
+      </TreeViewItem>
+    );
+  };
+  return (
+    <TreeView
+      aria-label="Branches"
+      size="sm"
+      selectedKeys={selected ? [selected] : []}
+      defaultExpandedKeys={branches.map((b) => b.id)}
+      onSelectionChange={(keys) => {
+        if (keys === "all") return;
+        const id = [...keys][0];
+        if (id) onSelect(String(id));
+      }}
+    >
+      {(children.get(null) ?? []).map(render)}
+    </TreeView>
+  );
+}

@@ -20,6 +20,6 @@ if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split("."
   sudo apt-get install -y -qq nodejs >/dev/null
 fi
 mkdir -p ~/snapreacher && tar -C ~/snapreacher -xzf ~/snapreacher.tgz && rm ~/snapreacher.tgz
-cd ~/snapreacher && npm install --no-audit --no-fund --loglevel=error >/dev/null && npm run -s build:guest
+cd ~/snapreacher && npm install --no-audit --no-fund --loglevel=error >/dev/null && npm run -s build:guest && npm run -s build -w @snapreacher/web >/dev/null
 echo "L2: node $(node -v), snapreacher deployed to ~/snapreacher"
 EOF

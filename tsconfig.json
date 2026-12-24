@@ -4,7 +4,16 @@
     "noEmit": true,
     "composite": false,
     "declaration": false,
-    "customConditions": ["source"]
+    "customConditions": [
+      "source"
+    ]
   },
-  "include": ["packages/*/src", "apps/*/src", "guest/*/src"]
+  "include": [
+    "packages/*/src",
+    "apps/*/src",
+    "guest/*/src"
+  ],
+  "exclude": [
+    "apps/web"
+  ]
 }

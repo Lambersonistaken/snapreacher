@@ -109,7 +109,7 @@ export class Orchestrator {
   async startRun(o: { templateId: string; task: Record<string, unknown>; cloneSafe?: boolean }) {
     const tpl = this.store.getTemplate(o.templateId);
     if (!tpl?.point_id) throw new Error(`template ${o.templateId} is not ready`);
-    const runId = this.store.createRun({ agent: tpl.agent, task: JSON.stringify(o.task), templatePointId: tpl.point_id });
+    const runId = this.store.createRun({ agent: tpl.agent, task: JSON.stringify(o.task), templatePointId: tpl.point_id, cloneSafe: o.cloneSafe });
     const t0 = performance.now();
     const m = await this.provider.forkFromPoint(tpl.point_id, { name: `sr-${runId}-main`, egress: NO_EGRESS });
     const forkMs = Math.round(performance.now() - t0);
@@ -136,6 +136,29 @@ export class Orchestrator {
     this.gateway.attach(m.id);
     await this.gateway.waitForBranch(branch.id, 10_000);
     this.log(`fork ${parent.id}#${o.seq} → ${branch.id} on ${m.id} (${forkMs} ms, ${policy.mode})`);
+    return { branchId: branch.id, machineId: m.id, forkMs };
+  }
+
+  /**
+   * Replay a branch from the start: a fresh fork of the run's template Point, the
+   * same task, every call answered from the recording while it still matches
+   * (method, URL, body). The first call that does not match goes live and is the
+   * divergence (see Diff).
+   */
+  async replay(o: { branchId: string }) {
+    const src = this.store.getBranch(o.branchId);
+    if (!src) throw new Error(`no branch ${o.branchId}`);
+    const run = this.store.getRun(src.run_id);
+    if (!run?.template_point_id) throw new Error(`run ${src.run_id} has no template Point`);
+    const t0 = performance.now();
+    const m = await this.provider.forkFromPoint(run.template_point_id, { name: `sr-${src.id}-replay-${randomUUID().slice(0, 4)}`, egress: NO_EGRESS });
+    const forkMs = Math.round(performance.now() - t0);
+    const branch = this.store.createBranch({ runId: run.id, parentBranchId: src.id, forkSeq: 0, policy: { mode: "recorded", parentBranchId: src.id }, machineId: m.id });
+    this.gateway.attach(m.id);
+    await this.gateway.waitForBranch(branch.id, 10_000);
+    if (!run.clone_safe) await this.provider.writeFile(m.id, "/opt/snapreacher/clonesafe-off", "");
+    await this.provider.writeFile(m.id, "/opt/snapreacher/task.json", run.task ?? "{}");
+    this.log(`replay of ${src.id} → ${branch.id} on ${m.id} (fork ${forkMs} ms)`);
     return { branchId: branch.id, machineId: m.id, forkMs };
   }
 
