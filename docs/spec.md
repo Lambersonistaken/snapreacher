@@ -60,18 +60,20 @@ The MVP must:
 
 If TLS were terminated on the host, a clone would carry half-open TLS sessions that belong to the original machine, and every fork would break mid-request. Instead, the agent talks to `guestd` on `localhost`. That connection lives entirely in guest memory, so it survives cloning unchanged. The only link that crosses the VM boundary is the guestd ↔ gateway channel, and it is designed to be dropped and resumed: framed messages, request IDs and idempotent delivery.
 
+The channel is a Virtax tunnel that the **host** opens to guestd's port inside the machine (newline-delimited JSON). Machines have no route to the host and egress is deny-all, so the tunnel is the agent's only way out. The tunnel also names the machine it reaches, which is how the gateway tells a clone from the original.
+
 ## 4. Components
 
 ### `snapreacherd` (host)
 
-- **API + UI:** Fastify. REST for runs, branches, steps and diffs. It serves the built UI as static files.
+- **API + UI:** `node:http` on 127.0.0.1. REST for templates, runs, forks, branches and steps. It serves the built UI as static files.
 - **Orchestrator:** creates machines from the agent template Point, captures a Point at each step, forks branches, garbage-collects Points and records clone events.
 - **Gateway:**
   - Receives requests from guestd.
   - Holds each request while the step's Point is captured.
   - Answers it according to the branch policy.
   - Stores request and response artifacts.
-- **Store:** SQLite through Drizzle. Request and response bodies go to a content-addressed artifact directory (`sha256/…`).
+- **Store:** SQLite through `better-sqlite3`. Request and response bodies go to a content-addressed artifact directory (`sha256/…`).
 
 ### `guestd` (guest, baked into the template image)
 
@@ -124,8 +126,8 @@ The latency added at step 3 is the main overhead metric. Configurable checkpoint
 
 guestd treats every channel (re)connect as a possible clone:
 
-1. guestd reconnects with backoff and sends `HELLO{bootNonce, generation, pending: [seq…], guestIp}`.
-2. snapreacherd identifies the machine. It maps `guestIp` to a Virtax machine ID through the control API (to verify on day 1; there may be a better identity source). It then decides one of two things:
+1. The gateway keeps a tunnel open to every machine it knows. In a clone the old connection is dead (its host end belongs to the original), guestd's heartbeat drops it, and the gateway's new tunnel is adopted. guestd sends `HELLO{bootNonce, generation, branchId, pending: [seq…]}` on it.
+2. snapreacherd knows which machine the tunnel reaches. If that machine is not the one that owns the claimed branch, the guest is a clone. It then decides one of two things:
    - **Same machine, same generation:** a network blip. Resume.
    - **New machine:** a clone. Reply `CLONED{branchId, generation: g+1, entropy: 64 random bytes, now: hostTime}`.
 3. On `CLONED`, guestd:
@@ -307,12 +309,16 @@ Measured on 2026-12-24: Virtax 0.1.20, single node, nested three levels (boxd 8 
 | 3 parallel forks | 358 ms |
 | Memory carried into forks | yes: a running counter loop resumed in every fork |
 | Kernel RNG across forks | different bytes in each fork (`vmgenid` present) |
+| Template build (`node:22-slim`, guestd up, Point ready) | boot 21 s (image pull), warm 6.2 s, capture 11 ms, ready 0.5 s |
+| Run start (fork of the template Point) | 148 ms |
+| Point per agent step (request held) | 6–9 ms |
+| Fork of step 3 into a live machine | 141 ms |
 
 1. ~~SDK method names~~ **Answered:** `client.machine.capture(m, {name}, {wait: true})`, `client.disk.copy(disk, {name}, {wait: true})`, `client.machine.create({ from: await client.image.point(point, { disk }) , devices })`. The CLI equivalent is `vx machine create <copied-disk> --point <point>`. Other useful commands: `vx machine exec`, `egress`, `env`, `services`, `call`, `fs`, `tunnel`.
 2. Does the agent pause during point capture, and for how long? *Capture returns in ~15 ms; the pause inside the guest is still to be measured.*
-3. Clone networking: new IP? Do connections reset cleanly?
-4. Can the orchestrator map a guest's source IP to a machine ID, or is there a better identity source (metadata, per-machine env)? *Candidates: `vx machine env` and guest services.*
+3. ~~Clone networking~~ **Answered:** a fork gets a new IP on the same network (10.64.0.2 → 10.64.0.3). Connections that crossed the VM boundary are dead in the clone, which is why the channel is a host-opened tunnel.
+4. ~~Machine identity~~ **Answered:** the IP → machine map works, but it is not needed: the host opens the tunnel to a machine ID, so every channel already knows its machine.
 5. ~~vmgenid~~ **Answered:** present. The kernel reseeds on its own (see §6).
-6. Can an `oci` machine have a writable rootfs with the CA and guestd installed, or is an `efi` image needed?
+6. ~~Writable rootfs~~ **Answered:** yes. The orchestrator boots `node:22-slim` with a wait-for-start command, writes guestd, the CA and the agent with `fs.write`, then captures the template Point. No custom image build is needed.
 7. How do you measure storage per Point: Virtax API or pool file growth?
-8. Can the guest reach a host-side service, or does the gateway have to run inside its own Virtax machine?
+8. ~~Guest → host~~ **Answered:** no. Machines cannot reach the Virtax host (10.0.2.15, the gateway address and the worker addresses all time out). The gateway opens Virtax tunnels into the machines instead.

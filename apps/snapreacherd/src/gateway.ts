@@ -4,27 +4,37 @@
 // answer it per the branch policy → persist the response. Answers are idempotent
 // per (branchId, seq), so a guest may resend after any reconnect or clone.
 import { randomBytes } from "node:crypto";
-import { WebSocketServer, type WebSocket } from "ws";
-import { BranchPolicy, GuestFrame, type GatewayConfig, type HostFrame, type HttpRequest, type HttpResponse } from "@snapreacher/core";
-import type { ComputeProvider } from "@snapreacher/virtax-adapter";
+import { BranchPolicy, GuestFrame, LineSplitter, type GatewayConfig, type HostFrame, type HttpRequest, type HttpResponse } from "@snapreacher/core";
+import type { ComputeProvider, Duplex } from "@snapreacher/virtax-adapter";
 import { classify, forward, requestForStorage, requestHash, responseForStorage } from "./http.js";
 import type { BranchRow, Store } from "./store.js";
 
 type Answer = { response: HttpResponse; source: "recorded" | "live" | "edited" };
 
 export interface GatewayOptions {
-  port: number;
-  host?: string;
-  /** mock/dev only: register an unknown guest address as a new machine instead of refusing it */
-  autoRegister?: (address: string) => string | undefined;
+  /** guestd's channel port inside every machine */
+  channelPort: number;
 }
 
+/** One tunnel into one machine. */
+interface Link {
+  machineId: string;
+  duplex: Duplex;
+  branchId?: string;
+  send(f: HostFrame): void;
+}
+
+const PING_MS = 1000;
+
 export class Gateway {
-  private wss?: WebSocketServer;
-  /** latest live socket per branch: answers go to whoever holds the branch now */
-  private readonly sockets = new Map<string, WebSocket>();
+  /** latest live link per branch: answers go to whoever holds the branch now */
+  private readonly links = new Map<string, Link>();
+  /** machines the gateway keeps a tunnel open to (reopened when it drops) */
+  private readonly attached = new Set<string>();
   /** in-flight answers, so a resend joins the first attempt instead of calling upstream twice */
   private readonly inflight = new Map<string, Promise<Answer>>();
+  /** callers waiting for a branch to get a live link */
+  private readonly waiters = new Map<string, Array<() => void>>();
   private readonly log = (m: string) => console.error(`[gateway] ${m}`);
 
   constructor(
@@ -34,61 +44,119 @@ export class Gateway {
     private readonly opts: GatewayOptions,
   ) {}
 
-  start(): Promise<void> {
-    return new Promise((resolve) => {
-      this.wss = new WebSocketServer({ port: this.opts.port, host: this.opts.host ?? "0.0.0.0" }, () => {
-        this.log(`listening on ${this.opts.host ?? "0.0.0.0"}:${this.opts.port}`);
+  /**
+   * Keep a tunnel open to guestd inside this machine. The machine needs no network:
+   * the tunnel is its only way out, and it tells the gateway which machine is speaking.
+   */
+  attach(machineId: string): void {
+    if (this.attached.has(machineId)) return;
+    this.attached.add(machineId);
+    void this.keepTunnel(machineId);
+  }
+
+  detach(machineId: string): void {
+    this.attached.delete(machineId);
+  }
+
+  /** Resolves once a guest speaks for this branch over a live tunnel. */
+  waitForBranch(branchId: string, timeoutMs: number): Promise<void> {
+    if (this.links.has(branchId)) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`no guest spoke for ${branchId} within ${timeoutMs} ms`)), timeoutMs);
+      const list = this.waiters.get(branchId) ?? [];
+      list.push(() => {
+        clearTimeout(timer);
         resolve();
       });
-      this.wss.on("connection", (ws) => this.onConnection(ws));
+      this.waiters.set(branchId, list);
     });
   }
 
-  close(): Promise<void> {
-    return new Promise((r) => (this.wss ? this.wss.close(() => r()) : r()));
+  private bind(branchId: string, link: Link): void {
+    this.links.set(branchId, link);
+    for (const w of this.waiters.get(branchId) ?? []) w();
+    this.waiters.delete(branchId);
   }
 
-  private onConnection(ws: WebSocket): void {
-    let branchId: string | undefined;
-    ws.on("message", async (data) => {
-      let frame: GuestFrame;
+  private async keepTunnel(machineId: string): Promise<void> {
+    let backoff = 100;
+    while (this.attached.has(machineId)) {
       try {
-        frame = GuestFrame.parse(JSON.parse(data.toString()));
+        const duplex = await this.provider.tunnel(machineId, this.opts.channelPort);
+        backoff = 100;
+        await this.serve(machineId, duplex);
       } catch (e) {
-        this.log(`bad frame: ${(e as Error).message}`);
-        return;
+        if (this.attached.has(machineId)) this.log(`tunnel to ${machineId}: ${(e as Error).message}; retrying in ${backoff} ms`);
       }
-      try {
-        if (frame.t === "hello") branchId = await this.onHello(ws, frame);
-        else if (frame.t === "req") {
-          if (frame.branchId !== branchId) {
-            this.log(`req for ${frame.branchId} on a socket that holds ${branchId}: ignored`);
+      await new Promise((r) => setTimeout(r, backoff));
+      backoff = Math.min(backoff * 2, 2000);
+    }
+  }
+
+  /** Serve one tunnel until it ends. */
+  private async serve(machineId: string, duplex: Duplex): Promise<void> {
+    let writing = Promise.resolve();
+    const link: Link = {
+      machineId,
+      duplex,
+      send: (f) => {
+        writing = writing.then(() => duplex.write(JSON.stringify(f) + "\n")).catch(() => {});
+      },
+    };
+    const ping = setInterval(() => link.send({ t: "ping" }), PING_MS);
+    const lines = new LineSplitter();
+    try {
+      for await (const chunk of duplex.output) {
+        for (const line of lines.push(chunk)) void this.onLine(link, line);
+        if (!this.attached.has(machineId)) break;
+      }
+    } finally {
+      clearInterval(ping);
+      if (link.branchId && this.links.get(link.branchId) === link) this.links.delete(link.branchId);
+      await duplex.close().catch(() => {});
+    }
+  }
+
+  private async onLine(link: Link, text: string): Promise<void> {
+    let frame: GuestFrame;
+    try {
+      frame = GuestFrame.parse(JSON.parse(text));
+    } catch (e) {
+      this.log(`bad frame from ${link.machineId}: ${(e as Error).message}`);
+      return;
+    }
+    try {
+      switch (frame.t) {
+        case "ping":
+          link.send({ t: "pong" });
+          return;
+        case "pong":
+          return;
+        case "hello":
+          link.branchId = this.onHello(link, frame);
+          return;
+        case "req":
+          if (frame.branchId !== link.branchId) {
+            this.log(`req for ${frame.branchId} on a link that holds ${link.branchId}: ignored`);
             return;
           }
           await this.onReq(frame.branchId, frame.seq, frame.request);
-        }
-      } catch (e) {
-        this.log(`error handling ${frame.t}: ${(e as Error).stack ?? e}`);
       }
-    });
-    ws.on("close", () => {
-      if (branchId && this.sockets.get(branchId) === ws) this.sockets.delete(branchId);
-    });
+    } catch (e) {
+      this.log(`error handling ${frame.t} from ${link.machineId}: ${(e as Error).stack ?? e}`);
+    }
   }
 
   /**
-   * Decide whether the guest is the same machine (resume) or a clone (cloned).
-   * The guest's memory, bootNonce included, is identical in every clone; the
-   * machine behind the reported address is what tells them apart.
+   * Same machine (resume) or a clone (cloned)? The guest's memory, bootNonce
+   * included, is identical in every clone. The machine the tunnel reaches is
+   * what tells them apart.
    */
-  private async onHello(ws: WebSocket, h: Extract<GuestFrame, { t: "hello" }>): Promise<string> {
-    let machineId = await this.provider.machineIdForAddress(h.guestIp);
-    if (!machineId && this.opts.autoRegister) machineId = this.opts.autoRegister(h.guestIp);
-    if (!machineId) throw new Error(`hello from unknown address ${h.guestIp}`);
-
+  private onHello(link: Link, h: Extract<GuestFrame, { t: "hello" }>): string {
+    const machineId = link.machineId;
     let claimed = h.branchId ? this.store.getBranch(h.branchId) : undefined;
     if (!claimed) {
-      // first contact for a run the orchestrator did not create (dev): make it
+      // first contact for a branch the orchestrator did not create (dev): make it
       const runId = this.store.createRun({ agent: "dev" });
       claimed = this.store.createBranch({ id: h.branchId ?? undefined, runId, policy: { mode: "live" }, machineId });
       this.log(`new run ${runId}, branch ${claimed.id} on ${machineId}`);
@@ -96,8 +164,8 @@ export class Gateway {
     if (!claimed.machine_id) this.store.setBranchMachine(claimed.id, machineId);
 
     if (!claimed.machine_id || claimed.machine_id === machineId) {
-      this.sockets.set(claimed.id, ws);
-      this.send(ws, { t: "resume", generation: claimed.generation });
+      this.bind(claimed.id, link);
+      link.send({ t: "resume", generation: claimed.generation });
       return claimed.id;
     }
 
@@ -106,8 +174,8 @@ export class Gateway {
     const generation = Math.max(h.generation, target.generation) + 1;
     this.store.setGeneration(target.id, generation);
     this.store.insertCloneEvent({ fromBranchId: claimed.id, branchId: target.id, machineId, generation, resentSeqs: h.pending });
-    this.sockets.set(target.id, ws);
-    this.send(ws, {
+    this.bind(target.id, link);
+    link.send({
       t: "cloned",
       runId: target.run_id,
       branchId: target.id,
@@ -139,8 +207,7 @@ export class Gateway {
       }
       answer = await p;
     }
-    const ws = this.sockets.get(branchId);
-    if (ws) this.send(ws, { t: "res", seq, response: answer.response, source: answer.source });
+    this.links.get(branchId)?.send({ t: "res", seq, response: answer.response, source: answer.source });
   }
 
   private async handle(branchId: string, seq: number, request: HttpRequest): Promise<Answer> {
@@ -183,7 +250,8 @@ export class Gateway {
       const planned = this.planned(policy, seq, reqHash);
       if (planned) answer = planned;
       else {
-        if (policy.mode !== "live") diverged = 1;
+        // diverged: the policy wanted a recorded answer and had none that matched
+        if (policy.mode === "recorded" || (policy.mode === "edited" && policy.then === "recorded")) diverged = 1;
         const t1 = performance.now();
         answer = { response: await forward(this.cfg, request, this.log), source: "live" };
         upstreamMs = Math.round(performance.now() - t1);
@@ -221,9 +289,5 @@ export class Gateway {
       return { response: this.store.getArtifact<HttpResponse>(recorded.response_artifact), source: "recorded" };
     }
     return undefined; // mismatch or nothing recorded: live, marked diverged
-  }
-
-  private send(ws: WebSocket, f: HostFrame): void {
-    ws.send(JSON.stringify(f));
   }
 }

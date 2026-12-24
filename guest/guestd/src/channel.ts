@@ -1,13 +1,20 @@
 // The guestd side of the call channel (docs/spec.md §3, §5, §6).
 //
-// It is the only link that crosses the VM boundary, so it is built to be cut:
-// every request carries (branchId, generation, seq), requests stay in `pending`
-// until answered, and every (re)connect starts with a HELLO that lets the
-// gateway decide whether this is the same machine or a clone.
+// guestd LISTENS on 127.0.0.1:<port> inside the machine. The host reaches it
+// through a Virtax tunnel, so the machine needs no network at all. The latest
+// connection wins.
+//
+// The channel is the only link that crosses the VM boundary, so it is built to
+// be cut. Every request carries (branchId, generation, seq) and stays in
+// `pending` until answered. Every new connection starts with a HELLO, and the
+// host, knowing which machine it tunnelled into, answers `resume` (same machine)
+// or `cloned` (a fork).
+//
+// After a clone, the copied socket is stale. Heartbeats find it, and the host's
+// new tunnel to the fork replaces it.
 import { EventEmitter } from "node:events";
-import { networkInterfaces } from "node:os";
-import WebSocket from "ws";
-import { HostFrame, type HttpRequest, type HttpResponse, type GuestFrame } from "@snapreacher/core";
+import { createServer, type Server, type Socket } from "node:net";
+import { HostFrame, LineSplitter, type GuestFrame, type HttpRequest, type HttpResponse } from "@snapreacher/core";
 
 export interface ClonedInfo {
   runId: string;
@@ -18,7 +25,7 @@ export interface ClonedInfo {
 }
 
 export interface ChannelOptions {
-  url: string;
+  port: number;
   runId: string;
   branchId: string;
   /** applied before pending requests are resent after a clone */
@@ -32,20 +39,20 @@ interface Pending {
   resolve: (r: { response: HttpResponse; source: string }) => void;
 }
 
-const HEARTBEAT_MS = 2000;
-const DEAD_AFTER_MS = 5000;
+const HEARTBEAT_MS = 1000;
+const DEAD_AFTER_MS = 3000;
 
 export class CallChannel extends EventEmitter {
-  private ws?: WebSocket;
+  private server?: Server;
+  private sock?: Socket;
   private ready = false;
   private seq = 0;
   private generation = 0;
   private runId: string;
   private branchId: string;
   private readonly pending = new Map<number, Pending>();
-  private lastPong = 0;
-  private backoffMs = 100;
-  /** Identical in every clone (it lives in copied memory). The gateway uses the guest address, not this, to tell clones apart. */
+  private lastHeard = 0;
+  /** Identical in every clone, since it lives in copied memory. The tunnel, not this, tells clones apart. */
   private readonly bootNonce = `${process.pid}-${Date.now()}`;
   private readonly log: (m: string) => void;
 
@@ -57,8 +64,12 @@ export class CallChannel extends EventEmitter {
     setInterval(() => this.heartbeat(), HEARTBEAT_MS).unref();
   }
 
-  start(): void {
-    this.connect();
+  start(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      this.server = createServer((s) => this.adopt(s));
+      this.server.once("error", reject);
+      this.server.listen(this.opts.port, "127.0.0.1", () => resolve());
+    });
   }
 
   /** Send one outbound call and wait, however long the gateway holds it. */
@@ -71,66 +82,76 @@ export class CallChannel extends EventEmitter {
   }
 
   get state() {
-    return { runId: this.runId, branchId: this.branchId, generation: this.generation, pending: [...this.pending.keys()] };
+    return { runId: this.runId, branchId: this.branchId, generation: this.generation, pending: [...this.pending.keys()], connected: this.ready };
   }
 
-  private connect(): void {
-    const ws = new WebSocket(this.opts.url);
-    this.ws = ws;
+  private adopt(sock: Socket): void {
+    if (this.sock && this.sock !== sock) {
+      this.log("channel: new connection replaces the old one");
+      this.sock.destroy();
+    }
+    this.sock = sock;
     this.ready = false;
-    ws.on("open", () => {
-      this.backoffMs = 100;
-      this.lastPong = Date.now();
-      this.send({
-        t: "hello",
-        bootNonce: this.bootNonce,
-        generation: this.generation,
-        branchId: this.branchId,
-        pending: [...this.pending.keys()],
-        guestIp: guestAddress(),
-      });
+    this.lastHeard = Date.now();
+    sock.setNoDelay(true);
+    const lines = new LineSplitter();
+    sock.on("data", (d) => {
+      this.lastHeard = Date.now();
+      for (const l of lines.push(d)) void this.onLine(l);
     });
-    ws.on("pong", () => (this.lastPong = Date.now()));
-    ws.on("message", (data) => void this.onMessage(data.toString()));
-    ws.on("close", () => this.reconnect(ws));
-    ws.on("error", (e) => {
-      this.log(`channel error: ${e.message}`);
-      this.reconnect(ws);
+    const drop = () => {
+      if (this.sock === sock) {
+        this.sock = undefined;
+        this.ready = false;
+      }
+    };
+    sock.on("close", drop);
+    sock.on("error", drop);
+    this.send({
+      t: "hello",
+      bootNonce: this.bootNonce,
+      generation: this.generation,
+      branchId: this.branchId,
+      pending: [...this.pending.keys()],
     });
   }
 
-  private reconnect(ws: WebSocket): void {
-    if (this.ws !== ws) return; // already replaced
-    this.ws = undefined;
-    this.ready = false;
-    ws.removeAllListeners();
-    ws.on("error", () => {});
-    ws.terminate();
-    const delay = this.backoffMs;
-    this.backoffMs = Math.min(this.backoffMs * 2, 2000);
-    setTimeout(() => this.connect(), delay);
-  }
-
-  /** After a clone, the copied socket is stale. If no pong comes back, drop it and say HELLO again. */
+  /** Silence on the line means it's stale (say, copied into a clone). Drop it and wait for the host's next tunnel. */
   private heartbeat(): void {
-    const ws = this.ws;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    if (Date.now() - this.lastPong > DEAD_AFTER_MS) {
-      this.log("channel: no pong, reconnecting");
-      this.reconnect(ws);
+    const sock = this.sock;
+    if (!sock) return;
+    if (Date.now() - this.lastHeard > DEAD_AFTER_MS) {
+      this.log("channel: no traffic from host, dropping the connection");
+      sock.destroy();
+      if (this.sock === sock) {
+        this.sock = undefined;
+        this.ready = false;
+      }
       return;
     }
-    ws.ping();
+    this.send({ t: "ping" });
   }
 
-  private async onMessage(text: string): Promise<void> {
-    const parsed = HostFrame.safeParse(JSON.parse(text));
+  private async onLine(text: string): Promise<void> {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      this.log("channel: unparsable line from host");
+      return;
+    }
+    const parsed = HostFrame.safeParse(raw);
     if (!parsed.success) {
-      this.log(`channel: bad frame from gateway: ${parsed.error.message}`);
+      this.log(`channel: bad frame from host: ${parsed.error.message}`);
       return;
     }
     const f = parsed.data;
     switch (f.t) {
+      case "ping":
+        this.send({ t: "pong" });
+        break;
+      case "pong":
+        break;
       case "resume":
         this.generation = f.generation;
         this.markReady();
@@ -164,15 +185,7 @@ export class CallChannel extends EventEmitter {
   }
 
   private send(frame: GuestFrame): void {
-    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(frame));
+    const s = this.sock;
+    if (s && !s.destroyed) s.write(JSON.stringify(frame) + "\n");
   }
-}
-
-/** The guest's own address, read fresh on every connect: a clone may have a new one. */
-export function guestAddress(): string {
-  if (process.env.SNAPREACHER_GUEST_IP) return process.env.SNAPREACHER_GUEST_IP;
-  for (const list of Object.values(networkInterfaces())) {
-    for (const a of list ?? []) if (a.family === "IPv4" && !a.internal) return a.address;
-  }
-  return "127.0.0.1";
 }

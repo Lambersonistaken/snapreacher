@@ -1,4 +1,5 @@
-import type { ComputeProvider, EgressRule, Machine, MachineOpts } from "./provider.js";
+import { connect as netConnect } from "node:net";
+import type { ComputeProvider, CreateOciOpts, Duplex, EgressRule, Machine, MachineOpts } from "./provider.js";
 
 /**
  * In-memory provider for unit tests and local development on a Mac.
@@ -7,15 +8,50 @@ import type { ComputeProvider, EgressRule, Machine, MachineOpts } from "./provid
  */
 export class MockProvider implements ComputeProvider {
   private n = 0;
-  readonly machines = new Map<string, Machine & { address: string; fromPoint?: string }>();
+  readonly machines = new Map<string, Machine & { address: string; fromPoint?: string; tunnelTo?: { host: string; port: number } }>();
   readonly points = new Map<string, { machineId: string; at: number }>();
   readonly egress = new Map<string, EgressRule[]>();
 
   constructor(private readonly captureDelayMs = 15) {}
 
-  /** register a machine that exists outside the mock (e.g. a local guestd) */
-  addMachine(id: string, address: string, name = id): void {
-    this.machines.set(id, { id, name, address });
+  /** register a machine that exists outside the mock: a local guestd whose channel port is reached over TCP */
+  addMachine(id: string, address: string, tunnelTo?: { host: string; port: number }, name = id): void {
+    this.machines.set(id, { id, name, address, tunnelTo });
+  }
+
+  /** dev stand-in for a Virtax tunnel: a TCP connection to the local guestd */
+  tunnel(machineId: string): Promise<Duplex> {
+    const m = this.machines.get(machineId);
+    if (!m?.tunnelTo) return Promise.reject(new Error(`mock machine ${machineId} has no tunnel target`));
+    const sock = netConnect(m.tunnelTo.port, m.tunnelTo.host);
+    return new Promise((resolve, reject) => {
+      sock.once("error", reject);
+      sock.once("connect", () => {
+        sock.off("error", reject);
+        resolve({
+          output: sock as AsyncIterable<Uint8Array>,
+          write: (b) => new Promise<void>((r, j) => sock.write(b, (e) => (e ? j(e) : r()))),
+          end: () => new Promise<void>((r) => sock.end(() => r())),
+          close: async () => void sock.destroy(),
+        });
+      });
+    });
+  }
+
+  readonly files = new Map<string, string | Uint8Array>();
+
+  async createOciMachine(opts: CreateOciOpts): Promise<Machine> {
+    const id = `mock-m-${++this.n}`;
+    this.machines.set(id, { id, name: opts.name ?? id, address: `10.99.0.${this.n}` });
+    return { id, name: opts.name ?? id };
+  }
+
+  async writeFile(machineId: string, path: string, data: string | Uint8Array): Promise<void> {
+    this.files.set(`${machineId}:${path}`, data);
+  }
+
+  async exec(): Promise<{ code: number; stdout: string; stderr: string }> {
+    return { code: 0, stdout: "", stderr: "" };
   }
 
   async createMachineFromPoint(pointId: string, opts: MachineOpts): Promise<Machine> {

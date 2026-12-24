@@ -66,6 +66,10 @@ CREATE TABLE IF NOT EXISTS clone_events (
   id TEXT PRIMARY KEY, from_branch_id TEXT, branch_id TEXT NOT NULL, machine_id TEXT,
   generation INTEGER NOT NULL, resent_seqs_json TEXT NOT NULL, at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS templates (
+  id TEXT PRIMARY KEY, image TEXT NOT NULL, agent TEXT NOT NULL, point_id TEXT, run_id TEXT NOT NULL,
+  branch_id TEXT NOT NULL, status TEXT NOT NULL, timings_json TEXT, created_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS artifacts (
   sha256 TEXT PRIMARY KEY, size INTEGER NOT NULL, content_type TEXT NOT NULL
 );
@@ -169,6 +173,37 @@ export class Store {
 
   steps(branchId: string): StepRow[] {
     return this.db.prepare("SELECT * FROM steps WHERE branch_id = ? ORDER BY seq").all(branchId) as StepRow[];
+  }
+
+  // ---------- templates ----------
+  insertTemplate(t: { id: string; image: string; agent: string; runId: string; branchId: string }): void {
+    this.db
+      .prepare("INSERT INTO templates (id, image, agent, run_id, branch_id, status, created_at) VALUES (?, ?, ?, ?, ?, 'building', ?)")
+      .run(t.id, t.image, t.agent, t.runId, t.branchId, Date.now());
+  }
+
+  finishTemplate(id: string, pointId: string, timings: Record<string, number>): void {
+    this.db.prepare("UPDATE templates SET point_id = ?, status = 'ready', timings_json = ? WHERE id = ?").run(pointId, JSON.stringify(timings), id);
+  }
+
+  getTemplate(id: string): { id: string; image: string; agent: string; point_id: string | null; status: string; branch_id: string } | undefined {
+    return this.db.prepare("SELECT * FROM templates WHERE id = ?").get(id) as never;
+  }
+
+  listRuns(): unknown[] {
+    return this.db
+      .prepare(
+        "SELECT r.*, (SELECT COUNT(*) FROM branches b WHERE b.run_id = r.id) AS branches FROM runs r WHERE r.agent != 'template' ORDER BY r.created_at DESC",
+      )
+      .all();
+  }
+
+  branchesOf(runId: string): BranchRow[] {
+    return this.db.prepare("SELECT * FROM branches WHERE run_id = ? ORDER BY created_at").all(runId) as BranchRow[];
+  }
+
+  pointFor(branchId: string, seq: number): { id: string; provider_point_id: string } | undefined {
+    return this.db.prepare("SELECT * FROM points WHERE branch_id = ? AND seq = ?").get(branchId, seq) as never;
   }
 
   // ---------- points & clone events ----------

@@ -16,7 +16,7 @@ const env = (k: string, d?: string) => {
   return v;
 };
 
-const GATEWAY = env("SNAPREACHER_GATEWAY", "ws://127.0.0.1:7700");
+const CHANNEL_PORT = Number(env("SNAPREACHER_CHANNEL_PORT", "7701"));
 const RUN = env("SNAPREACHER_RUN", "dev-run");
 const BRANCH = env("SNAPREACHER_BRANCH", "dev-branch");
 const PORT = Number(env("SNAPREACHER_PROXY_PORT", "8080"));
@@ -46,7 +46,7 @@ async function loadCA(): Promise<{ keyPath: string; certPath: string }> {
 
 async function main(): Promise<void> {
   const channel = new CallChannel({
-    url: GATEWAY,
+    port: CHANNEL_PORT,
     runId: RUN,
     branchId: BRANCH,
     log,
@@ -55,10 +55,17 @@ async function main(): Promise<void> {
       log(`clone safety hooks pending (M2): generation ${info.generation}`);
     },
   });
-  channel.start();
+  await channel.start();
 
   const server = getLocal({ https: await loadCA(), http2: false });
   await server.forAnyRequest().thenCallback(async (req) => {
+    // mockttp can't bind to loopback only, so refuse anything that isn't from inside this machine:
+    // other machines must never use this proxy to speak for our branch.
+    const from = req.remoteIpAddress ?? "";
+    if (!(from === "127.0.0.1" || from === "::1" || from === "::ffff:127.0.0.1")) {
+      log(`refused ${req.method} ${req.url} from ${from || "unknown"}`);
+      return { statusCode: 403, body: "snapreacher: proxy is for this machine only" };
+    }
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(req.headers)) {
       if (v === undefined || DROP.has(k.toLowerCase())) continue;
@@ -83,7 +90,7 @@ async function main(): Promise<void> {
     };
   });
   await server.start(PORT);
-  log(`proxy on 127.0.0.1:${PORT}, gateway ${GATEWAY}, run ${RUN}, branch ${BRANCH}`);
+  log(`proxy on :${PORT} (loopback clients only), channel on 127.0.0.1:${CHANNEL_PORT}, run ${RUN}, branch ${BRANCH}`);
 
   // Expose the CA so the agent's runtime can trust it (NODE_EXTRA_CA_CERTS, SSL_CERT_FILE, REQUESTS_CA_BUNDLE).
   if (process.env.SNAPREACHER_PRINT_CA === "1") process.stdout.write(readFileSync(join(CA_DIR, "ca.pem")));

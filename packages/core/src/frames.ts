@@ -1,5 +1,9 @@
 // Call-channel protocol between guestd (inside the VM) and the gateway (host).
 // See docs/spec.md §5 (step boundary) and §6 (clone handshake).
+//
+// Transport: newline-delimited JSON over a Virtax tunnel that the HOST opens to
+// guestd's port inside the machine. The machine needs no network, and the host
+// knows which machine each tunnel reaches, so clone identity comes from the tunnel.
 import { z } from "zod";
 
 export const HttpRequest = z.object({
@@ -25,8 +29,13 @@ export const Hello = z.object({
   generation: z.number().int().nonnegative(),
   branchId: z.string().nullable(),
   pending: z.array(z.number().int().nonnegative()),
-  guestIp: z.string(),
+  /** informational only: identity comes from the tunnel */
+  guestIp: z.string().optional(),
 });
+
+/** keepalive, either direction: a copied socket in a clone is stale, and silence is how it shows */
+export const Ping = z.object({ t: z.literal("ping") });
+export const Pong = z.object({ t: z.literal("pong") });
 
 /** gateway -> guestd: same machine, nothing changed */
 export const Resume = z.object({ t: z.literal("resume"), generation: z.number().int() });
@@ -59,7 +68,19 @@ export const Res = z.object({
   source: z.enum(["recorded", "live", "edited"]),
 });
 
-export const GuestFrame = z.discriminatedUnion("t", [Hello, Req]);
-export const HostFrame = z.discriminatedUnion("t", [Resume, Cloned, Res]);
+export const GuestFrame = z.discriminatedUnion("t", [Hello, Req, Ping, Pong]);
+export const HostFrame = z.discriminatedUnion("t", [Resume, Cloned, Res, Ping, Pong]);
 export type GuestFrame = z.infer<typeof GuestFrame>;
 export type HostFrame = z.infer<typeof HostFrame>;
+
+/** Splits a byte stream into lines. */
+export class LineSplitter {
+  private buf = "";
+  private readonly dec = new TextDecoder();
+  push(chunk: Uint8Array | string): string[] {
+    this.buf += typeof chunk === "string" ? chunk : this.dec.decode(chunk, { stream: true });
+    const lines = this.buf.split("\n");
+    this.buf = lines.pop() ?? "";
+    return lines.filter((l) => l.length > 0);
+  }
+}
