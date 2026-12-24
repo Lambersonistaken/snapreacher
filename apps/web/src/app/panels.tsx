@@ -79,8 +79,8 @@ export function ForkDialog({ branch, step, onClose, onForked }: { branch: Branch
     <Modal isOpen onOpenChange={(open) => !open && onClose()} size="lg">
       <ModalHeader
         icon={RiGitBranchLine}
-        title={`Fork at step #${step.seq}`}
-        description={`A new machine starts from the Point captured while call #${step.seq} (${step.method} ${shortUrl(step.url)}) was held: same files, same memory, same conversation. The agent wakes up still waiting for this answer. Choose what it gets.`}
+        title={`Fork from step ${step.seq}`}
+        description={`Restarts the agent on a new machine at the exact moment of this call (${shortUrl(step.url)}). What should it get back?`}
       />
       <ModalBody className="flex flex-col gap-4">
         <SegmentedControl
@@ -110,18 +110,18 @@ export function ForkDialog({ branch, step, onClose, onForked }: { branch: Branch
               fieldClassName="font-mono"
               hint={
                 step.kind === "llm"
-                  ? "Starts from the recorded answer. Change what the model said, or a tool call's name or input, and the agent acts on your version. Calls after this one go live."
-                  : "Starts from the recorded answer. Sent as JSON when it parses as JSON. Calls after this one go live."
+                  ? "Change what the model said or which tool it calls. Later calls go live."
+                  : "Starts from the recorded answer. Later calls go live."
               }
             />
           </div>
         ) : (
           <p className="text-body-2-regular text-text-secondary">
             {answer === "recorded"
-              ? `Call #${step.seq} gets the same answer again, and so does every later call that asks exactly what it asked before (method, URL and body). The first one that differs goes live and is marked diverged: that shows where the agent does something the answers don't explain.`
+              ? "Same answer again. Later calls are replayed too, until the agent asks something new."
               : step.kind === "llm"
-                ? `Claude is asked call #${step.seq} again, from this exact moment, and every call after it goes live too. You get a new attempt from here (a new rollout) to compare with the original. Live calls are billed to the host's API key.`
-                : `Call #${step.seq} and everything after it go to the real upstream again.`}
+                ? "The model is asked again from this moment: a second attempt to compare with the first. Uses your API key."
+                : "This call and the ones after it go to the real API again."}
           </p>
         )}
         {error ? <p className="text-body-2-medium text-text-error-primary">{error}</p> : null}
@@ -140,10 +140,10 @@ export function ForkDialog({ branch, step, onClose, onForked }: { branch: Branch
 
 const VERDICT: Record<string, { label: string; color: "lime" | "orange" | "rose" | "soft" | "purple" }> = {
   same: { label: "same", color: "soft" },
-  request: { label: "request differs", color: "rose" },
-  response: { label: "answer differs", color: "orange" },
-  "only-a": { label: "only in A", color: "purple" },
-  "only-b": { label: "only in B", color: "purple" },
+  request: { label: "asked differently", color: "rose" },
+  response: { label: "answered differently", color: "orange" },
+  "only-a": { label: "only in the other", color: "purple" },
+  "only-b": { label: "only in this run", color: "purple" },
 };
 
 /** Line two branches up step by step and show where they part. */
@@ -152,21 +152,16 @@ export function DiffView({ branch, branches }: { branch: Branch; branches: Branc
   const [other, setOther] = useState<string | null>(branch.parent_branch_id ?? others[0]?.id ?? null);
   useEffect(() => setOther(branch.parent_branch_id ?? others[0]?.id ?? null), [branch.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const diff = usePoll(other ? () => api.diff(other, branch.id) : null, 3000, [other, branch.id]);
-  if (!others.length) return <Empty>This run has one branch. Fork a step or replay the run to compare.</Empty>;
+  if (!others.length) return <Empty>Nothing to compare yet. Fork a step or replay the run first.</Empty>;
   const label = (id: string) => {
     const b = branches.find((x) => x.id === id);
-    return b ? `${branchLabel(b)} · ${b.id}` : id;
+    return b ? branchLabel(b) : id;
   };
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="max-w-4xl text-body-2-regular text-text-secondary">
-        Step #1 of branch A sits next to step #1 of branch B, and so on. <span className="text-text-primary">request differs</span> means the agent asked
-        something else; <span className="text-text-primary">answer differs</span> means it asked the same thing and got a different answer. The first such row is
-        where the two stories part.
-      </p>
       <div className="flex flex-wrap items-end gap-4">
-        <Select label="A (compare with)" selectedKey={other} onSelectionChange={(k) => setOther(String(k))} className="min-w-72">
+        <Select label="Compare with" selectedKey={other} onSelectionChange={(k) => setOther(String(k))} className="min-w-72">
           {others.map((b) => (
             <SelectItem key={b.id} id={b.id}>
               {label(b.id)}
@@ -174,12 +169,12 @@ export function DiffView({ branch, branches }: { branch: Branch; branches: Branc
           ))}
         </Select>
         <div className="flex flex-col gap-1">
-          <span className="text-caption-1-medium text-text-tertiary">B (this branch)</span>
+          <span className="text-caption-1-medium text-text-tertiary">This run</span>
           <span className="text-body-2-medium text-text-primary">{label(branch.id)}</span>
         </div>
         {diff.data ? (
           <div className="ms-auto text-body-medium text-text-primary">
-            {diff.data.firstDivergence === null ? "No divergence: the branches made the same calls and got the same answers." : `They part at step #${diff.data.firstDivergence}.`}
+            {diff.data.firstDivergence === null ? "Identical: same calls, same answers." : `They split at step ${diff.data.firstDivergence}.`}
           </div>
         ) : null}
       </div>
@@ -189,10 +184,10 @@ export function DiffView({ branch, branches }: { branch: Branch; branches: Branc
         <Table aria-label="Branch diff" size="sm">
           <TableHeader>
             <TableColumn isRowHeader>#</TableColumn>
-            <TableColumn>A</TableColumn>
-            <TableColumn>B</TableColumn>
-            <TableColumn>Verdict</TableColumn>
-            <TableColumn>What differs</TableColumn>
+            <TableColumn>Other run</TableColumn>
+            <TableColumn>This run</TableColumn>
+            <TableColumn>Result</TableColumn>
+            <TableColumn>Where</TableColumn>
           </TableHeader>
           <TableBody items={diff.data.rows.map((r) => ({ ...r, id: r.seq }))}>
             {(r) => (
@@ -242,13 +237,11 @@ function Side({ v }: { v: { method: string; url: string; status: number | null; 
 export function ClonePanel({ branchId }: { branchId: string }) {
   const ev = usePoll(() => api.clones(branchId), 3000, [branchId]);
   if (!ev.data) return <Empty>{ev.error ?? "Loading…"}</Empty>;
-  if (!ev.data.length) return <Empty>This branch never woke up as a clone.</Empty>;
+  if (!ev.data.length) return <Empty>Nothing to show: this run is not a fork.</Empty>;
   return (
     <div className="flex flex-col gap-3">
       <p className="max-w-3xl text-body-2-regular text-text-secondary">
-        A fork copies process memory, RNG state included. Before the clone's pending call is answered, guestd mixes host entropy into the kernel, steps the
-        clock if it is off, and waits for every agent process to acknowledge the clone. The agent's runtimes draw randomness from the kernel, so sibling forks
-        never repeat each other.
+        A fork copies memory, random-number state included. Before it continues, each fork gets fresh randomness, so sibling forks never repeat each other's ids or keys.
       </p>
       <Table aria-label="Clone events" size="sm">
         <TableHeader>

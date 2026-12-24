@@ -8,6 +8,7 @@ import { Select, SelectItem } from "@/components/base/select/select";
 import { Tab, TabList, TabPanel, Tabs } from "@/components/base/tabs/tabs";
 import { TreeView, TreeViewItem } from "@/components/base/tree-view/tree-view";
 import { ThemeToggle } from "@/components/application/theme/theme-toggle";
+import { Button as AriaButton } from "react-aria-components";
 import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
 import { api, branchLabel, describeBranch, policyOf, type Branch, type Run, type Step } from "@/api";
 import { Empty, usePoll } from "./app/bits";
@@ -95,7 +96,7 @@ export function App() {
       <header className="flex flex-wrap items-center gap-4 px-6 pt-5 pb-4">
         <div className="flex items-baseline gap-2">
           <span className="text-title-3-semibold">Snapreacher</span>
-          <span className="text-body-2-regular text-text-tertiary">time travel for agents, on Virtax</span>
+          <span className="text-body-2-regular text-text-tertiary">rewind and fork AI agent runs</span>
         </div>
         <Select aria-label="Run" selectedKey={runId ?? null} onSelectionChange={(k) => { setRunId(String(k)); setBranchId(undefined); }} className="min-w-80" size="sm">
           {(runs.data ?? []).map((r) => (
@@ -113,11 +114,10 @@ export function App() {
           {notice ? <span className="text-body-2-regular text-text-secondary">{notice}</span> : null}
           <TooltipTrigger>
             <Button variant="secondary" size="small" leadingIcon={RiRestartLine} onClick={replay} disabled={!branch || busy}>
-              Replay from start
+              Replay
             </Button>
             <Tooltip className="max-w-72">
-              Run the agent again from its very first moment, answering each call from this branch's recording. The first call the agent asks differently goes live:
-              that is where its behaviour depends on something other than the answers it got.
+              Rerun from the very start with this run's recorded answers. The first step where the agent asks something different is marked.
             </Tooltip>
           </TooltipTrigger>
           {!guide ? (
@@ -139,7 +139,7 @@ export function App() {
       ) : (
         <main className="grid gap-4 px-6 pb-8 lg:grid-cols-[300px_minmax(0,1fr)]">
           <aside className="h-max rounded-3xl border border-border-button-default bg-background-primary-default p-3">
-            <h2 className="px-2 pt-1 pb-2 text-headline-semibold">Branches</h2>
+            <h2 className="px-2 pt-1 pb-2 text-headline-semibold">Runs &amp; forks</h2>
             {branches.data ? (
               <BranchTree branches={branches.data} selected={branchId} onSelect={(id) => setBranchId(id)} />
             ) : (
@@ -154,10 +154,10 @@ export function App() {
                 <Tabs selectedKey={tab} onSelectionChange={(k) => setTab(k as TabKey)} className="mt-3">
                   <TabList aria-label="Views">
                     <Tab id="timeline" icon={RiTimeLine} count={steps.data?.length}>
-                      Timeline
+                      Steps
                     </Tab>
                     <Tab id="diff" icon={RiArrowLeftRightLine}>
-                      Diff
+                      Compare
                     </Tab>
                     <Tab id="clones" icon={RiShieldCheckLine}>
                       Clone safety
@@ -210,7 +210,7 @@ function TaskLine({ run }: { run: Run }) {
   if (!prompt) return null;
   return (
     <p className="px-6 pb-4 text-body-2-regular text-text-secondary">
-      <span className="text-body-2-semibold text-text-primary">Task</span> “{prompt}”
+      <span className="text-text-tertiary">Task</span> “{prompt}”
     </p>
   );
 }
@@ -220,20 +220,23 @@ function BranchHeader({ branch, branches, steps }: { branch: Branch; branches: B
   const own = steps?.filter((s) => !s.inherited_from).length ?? 0;
   const inherited = (steps?.length ?? 0) - own;
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
-      <h1 className="text-title-3-semibold">{branchLabel(branch)}</h1>
-      <span className="font-mono text-caption-1-regular text-text-tertiary">{branch.id}</span>
-      <Chip variant="subtle" color={p.mode === "edited" ? "purple" : p.mode === "recorded" ? "gray" : "blue"}>
-        {p.mode}
-      </Chip>
-      <span className="text-body-2-regular text-text-secondary">
-        {own} own step{own === 1 ? "" : "s"}
-        {inherited ? `, ${inherited} inherited` : ""} · machine <span className="font-mono">{branch.machine_id ?? "—"}</span> · generation {branch.generation}
-      </span>
-      <p className="w-full text-body-2-regular text-text-secondary">{describeBranch(branch, branches)}</p>
-      <div className="w-full pt-1">
-        <Outcome branch={branch} />
+    <div className="flex flex-col gap-2 px-1">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h1 className="text-title-3-semibold">{branchLabel(branch)}</h1>
+        <Chip variant="subtle" color={p.mode === "edited" ? "purple" : p.mode === "recorded" ? "gray" : "blue"}>
+          {p.mode === "recorded" ? "replayed" : p.mode}
+        </Chip>
+        <span className="text-body-2-regular text-text-secondary">{describeBranch(branch, branches)}</span>
+        <TooltipTrigger>
+          <AriaButton className="ms-auto rounded font-mono text-caption-1-regular text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring">
+            {own + inherited} step{own + inherited === 1 ? "" : "s"}
+          </AriaButton>
+          <Tooltip className="max-w-80 text-start">
+            {own} made here{inherited ? `, ${inherited} copied from before the fork` : ""}. Branch {branch.id}, machine {branch.machine_id ?? "none"}, clone generation {branch.generation}.
+          </Tooltip>
+        </TooltipTrigger>
       </div>
+      <Outcome branch={branch} />
     </div>
   );
 }
@@ -257,7 +260,7 @@ function BranchTree({ branches, selected, onSelect }: { branches: Branch[]; sele
         icon={null}
         trailingContent={
           <Chip variant="caption" color={p.mode === "edited" ? "purple" : p.mode === "recorded" ? "gray" : "blue"}>
-            {p.mode}
+            {p.mode === "recorded" ? "replayed" : p.mode}
           </Chip>
         }
       >

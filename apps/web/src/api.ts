@@ -145,25 +145,25 @@ export function policyOf(b: Branch): Policy {
 
 /** Branch label: the run's first branch is "main"; forks say where they forked. */
 export function branchLabel(b: Branch): string {
-  if (!b.parent_branch_id) return "main";
+  if (!b.parent_branch_id) return "original";
   const tag = b.id.replace(/^br_/, "").slice(0, 4); // tells sibling forks apart
   if (b.fork_seq === 0) return `replay · ${tag}`;
-  return `fork at #${b.fork_seq} · ${tag}`;
+  return `fork @ step ${b.fork_seq} · ${tag}`;
 }
 
 /** What a branch is, in one plain sentence. */
 export function describeBranch(b: Branch, all: Branch[]): string {
-  if (!b.parent_branch_id) return "The original run: every call went to the real upstream.";
+  if (!b.parent_branch_id) return "The agent's original run.";
   const parent = all.find((x) => x.id === b.parent_branch_id);
   const from = parent ? branchLabel(parent) : b.parent_branch_id;
   const p = policyOf(b);
   if (b.fork_seq === 0) {
-    return `A replay of ${from} from the start: calls that match the recording get the recorded answer, and the first one that doesn't goes live.`;
+    return `Replay of ${from} from the start, with its recorded answers.`;
   }
-  const at = `Forked from ${from} at step #${b.fork_seq}`;
-  if (p.mode === "edited") return `${at}. Step #${b.fork_seq} got your edited answer, and every call after it went ${p.then === "recorded" ? "to the recording while it matched" : "live"}.`;
-  if (p.mode === "recorded") return `${at}. Step #${b.fork_seq} got the same answer again, and later calls followed the recording until one no longer matched.`;
-  return `${at}. Step #${b.fork_seq} and every call after it were asked live again, from the same machine state.`;
+  const at = `From ${from}, step ${b.fork_seq}`;
+  if (p.mode === "edited") return `${at}, with your edited answer.`;
+  if (p.mode === "recorded") return `${at}, with the same answer.`;
+  return `${at}, asked again live.`;
 }
 
 /** Base64 to text. Recorded bodies are untrusted: they are only ever shown as text. */

@@ -20,10 +20,6 @@ export function Timeline({ steps, onFork }: { steps: Step[] | undefined; onFork:
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-body-2-regular text-text-secondary">
-        One row per call the agent made, in order. Select a row to see what was sent and what came back. <span className="text-text-primary">Fork</span> starts a
-        new machine from that moment.
-      </p>
       <Table
         aria-label="Steps"
         size="sm"
@@ -39,19 +35,19 @@ export function Timeline({ steps, onFork }: { steps: Step[] | undefined; onFork:
         <TableHeader>
           <TableColumn isRowHeader>#</TableColumn>
           <TableColumn>
-            <Hint label="Call">What the agent called. A Claude call is summed up by its turn and the tool results it carries back to the model.</Hint>
+            <Hint label="Request">What the agent sent out. For a model call: which turn, and which tool results it carried.</Hint>
           </TableColumn>
           <TableColumn>
-            <Hint label="What came back">The status code and, in short, what the answer said: for Claude, the tools it chose to call or its final words.</Hint>
+            <Hint label="Response">What came back. For a model call: the tools it chose, or its final words.</Hint>
           </TableColumn>
           <TableColumn>
-            <Hint label="Answered by">live: the real upstream. recorded: played back from an earlier branch. edited: the answer you wrote when forking.</Hint>
+            <Hint label="Source">live: the real API. replayed: from an earlier run. edited: written by you when forking.</Hint>
           </TableColumn>
           <TableColumn>
-            <Hint label="Point hold">How long the call waited while Virtax captured the Point (memory, CPU and disk) you can fork from.</Hint>
+            <Hint label="Snapshot">Time to snapshot the whole machine (a Virtax Point) while this call waited. You can fork from it.</Hint>
           </TableColumn>
           <TableColumn>
-            <Hint label="Upstream">How long the real upstream took to answer. Empty when the answer was played back or edited.</Hint>
+            <Hint label="Latency">How long the real API took. Empty for replayed or edited answers.</Hint>
           </TableColumn>
           <TableColumn>{""}</TableColumn>
         </TableHeader>
@@ -65,7 +61,7 @@ export function Timeline({ steps, onFork }: { steps: Step[] | undefined; onFork:
                       <AriaButton aria-label="Inherited step" className="rounded outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring">
                         <RiCornerDownRightLine className="size-3.5 text-foreground-icon-tertiary" />
                       </AriaButton>
-                      <Tooltip>Made by the parent branch before the fork. This branch shares that history.</Tooltip>
+                      <Tooltip>From before the fork, copied from the parent run.</Tooltip>
                     </TooltipTrigger>
                   ) : null}
                   {s.seq}
@@ -101,7 +97,7 @@ export function Timeline({ steps, onFork }: { steps: Step[] | undefined; onFork:
                       <AriaButton className="rounded text-caption-1-semibold text-status-orange-text outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring">
                         diverged
                       </AriaButton>
-                      <Tooltip>The agent asked something the recording didn't have, so this call went live. From here on, the branches tell different stories.</Tooltip>
+                      <Tooltip>The agent asked something new here, so the recording had no answer and the call went live.</Tooltip>
                     </TooltipTrigger>
                   ) : null}
                 </span>
@@ -113,7 +109,7 @@ export function Timeline({ steps, onFork }: { steps: Step[] | undefined; onFork:
                     <Ms value={s.hold_ms} />
                   </span>
                 ) : (
-                  <span className="text-text-tertiary">no Point</span>
+                  <span className="text-text-tertiary">—</span>
                 )}
               </TableCell>
               <TableCell>
@@ -164,7 +160,7 @@ function StepDetail({ step }: { step: Step }) {
             }}
           >
             <SegmentedControlItem id="readable">Readable</SegmentedControlItem>
-            <SegmentedControlItem id="raw">Raw HTTP</SegmentedControlItem>
+            <SegmentedControlItem id="raw">Raw</SegmentedControlItem>
           </SegmentedControl>
         ) : null}
       </div>
@@ -175,7 +171,7 @@ function StepDetail({ step }: { step: Step }) {
         </div>
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
-          <MessageView title={`Request #${step.seq}`} message={req.data} note="secrets redacted · headers don't count for replay matching" />
+          <MessageView title={`Request #${step.seq}`} message={req.data} note="secrets redacted" />
           {step.response_artifact ? <MessageView title={`Answer #${step.seq}`} message={res.data} note={source} /> : pending}
         </div>
       )}

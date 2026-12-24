@@ -50,7 +50,7 @@ export function usePoll<T>(load: (() => Promise<T>) | null, ms: number, deps: un
 
 const SOURCE: Record<PolicyMode, { color: ChipColor; label: string }> = {
   live: { color: "blue", label: "live" },
-  recorded: { color: "gray", label: "recorded" },
+  recorded: { color: "gray", label: "replayed" },
   edited: { color: "purple", label: "edited" },
 };
 

@@ -28,7 +28,7 @@ export function Outcome({ branch }: { branch: Branch }) {
         <Chip variant="subtle" color="blue">
           running
         </Chip>
-        The agent has not written its result yet.
+        Agent still working…
       </div>
     );
   return (

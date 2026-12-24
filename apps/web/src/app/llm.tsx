@@ -85,10 +85,10 @@ export function LlmRequest({ req }: { req: AnthropicRequest }) {
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h4 className="text-body-semibold text-text-primary">The agent sent · turn {turn}</h4>
+        <h4 className="text-body-semibold text-text-primary">Sent to the model · turn {turn}</h4>
         <span className="text-caption-1-regular text-text-tertiary">
           {req.model ?? "model ?"}
-          {req.output_config?.effort ? ` · effort ${req.output_config.effort}` : ""} · {msgs.length} message{msgs.length === 1 ? "" : "s"} in the conversation
+          {req.output_config?.effort ? ` · effort ${req.output_config.effort}` : ""}
         </span>
       </div>
       {typeof last?.content === "string" ? (
@@ -163,7 +163,7 @@ export function LlmResponse({ res, note }: { res: AnthropicResponse | null; note
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h4 className="text-body-semibold text-text-primary">The model answered</h4>
+        <h4 className="text-body-semibold text-text-primary">Model replied</h4>
         <span className="text-caption-1-regular text-text-tertiary">{note}</span>
       </div>
       {res.type === "error" ? (
@@ -174,7 +174,7 @@ export function LlmResponse({ res, note }: { res: AnthropicResponse | null; note
         (res.content ?? []).map((b, i) => {
           if (b.type === "thinking")
             return b.thinking ? (
-              <Part key={i} icon={RiLightbulbLine} title="Thinking (summary)">
+              <Part key={i} icon={RiLightbulbLine} title="Thinking">
                 <p className="text-body-2-regular whitespace-pre-wrap text-text-secondary italic">{b.thinking}</p>
               </Part>
             ) : null;
