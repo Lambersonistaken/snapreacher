@@ -13,6 +13,7 @@ import type { Store } from "./store.js";
 const Template = z.object({ agent: z.string().optional(), image: z.string().optional() });
 const Run = z.object({ templateId: z.string(), task: z.record(z.unknown()).default({}), cloneSafe: z.boolean().optional() });
 const Replay = z.object({ branchId: z.string() });
+const Again = z.object({ runId: z.string() });
 const Fork = z.object({ branchId: z.string(), seq: z.number().int().positive(), policy: BranchPolicy.optional() });
 
 // Artifacts never change (content addressed), so a summary is worked out once per request/answer pair.
@@ -62,6 +63,21 @@ export function startApi(store: Store, orch: Orchestrator, port: number, webDir?
     try {
       if (req.method === "POST" && url.pathname === "/templates") return send(res, 201, await orch.buildTemplate(Template.parse(await body(req))));
       if (req.method === "POST" && url.pathname === "/runs") return send(res, 201, await orch.startRun(Run.parse(await body(req))));
+      if (req.method === "POST" && url.pathname === "/runs/again") {
+        // a fresh run of the same agent, task and template as an earlier one
+        const { runId } = Again.parse(await body(req));
+        const prev = store.getRun(runId);
+        if (!prev) return send(res, 404, { error: `no run ${runId}` });
+        const tpl = prev.template_point_id ? store.templateByPoint(prev.template_point_id) : undefined;
+        if (!tpl) return send(res, 409, { error: "the template this run started from is gone; build a new one with bench/coding-agent.sh" });
+        let task: Record<string, unknown> = {};
+        try {
+          task = JSON.parse(prev.task ?? "{}") as Record<string, unknown>;
+        } catch {
+          /* empty task */
+        }
+        return send(res, 201, await orch.startRun({ templateId: tpl.id, task, cloneSafe: !!prev.clone_safe }));
+      }
       if (req.method === "POST" && url.pathname === "/replays") return send(res, 201, await orch.replay(Replay.parse(await body(req))));
       if (req.method === "GET" && url.pathname === "/diff") {
         const a = url.searchParams.get("a");

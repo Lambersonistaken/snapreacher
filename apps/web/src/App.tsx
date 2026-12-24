@@ -1,7 +1,7 @@
 // Snapreacher: runs, branch tree, step timeline, diff and clone safety on one page.
 // State lives in the URL hash (#run=<id>&branch=<id>&tab=<tab>), so a view can be linked.
 import { useEffect, useMemo, useState } from "react";
-import { RiArrowLeftRightLine, RiQuestionLine, RiRestartLine, RiShieldCheckLine, RiTimeLine } from "@remixicon/react";
+import { RiArrowLeftRightLine, RiPlayLine, RiQuestionLine, RiRestartLine, RiShieldCheckLine, RiTimeLine } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
 import { Chip } from "@/components/base/badges/chip";
 import { Select, SelectItem } from "@/components/base/select/select";
@@ -85,7 +85,25 @@ export function App() {
       branches.reload();
       setBranchId(r.branchId);
       setTab("diff");
-      setNotice(`Replay started from the template Point in ${r.forkMs} ms.`);
+      setNotice(`Replay started in ${r.forkMs} ms`);
+    } catch (e) {
+      setNotice((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const again = async () => {
+    if (!run) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const r = await api.again(run.id);
+      runs.reload();
+      setRunId(r.runId);
+      setBranchId(r.branchId);
+      setTab("timeline");
+      setNotice(`New run started in ${r.forkMs} ms`);
     } catch (e) {
       setNotice((e as Error).message);
     } finally {
@@ -115,6 +133,12 @@ export function App() {
         ) : null}
         <div className="ms-auto flex items-center gap-2">
           {notice ? <span className="text-body-2-regular text-text-secondary">{notice}</span> : null}
+          <TooltipTrigger>
+            <Button variant="secondary" size="small" leadingIcon={RiPlayLine} onClick={again} disabled={!run || busy}>
+              New run
+            </Button>
+            <Tooltip className="max-w-72">Start the agent again on the same task, on a fresh machine. Uses your API key</Tooltip>
+          </TooltipTrigger>
           <TooltipTrigger>
             <Button variant="secondary" size="small" leadingIcon={RiRestartLine} onClick={replay} disabled={!branch || busy}>
               Replay

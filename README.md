@@ -143,7 +143,7 @@ read -rsp "OpenAI API key: " K && printf 'OPENAI_API_KEY=%s\n' "$K" >> ~/.snapre
 LLM=openai bash bench/coding-agent.sh      # or no LLM=… for Claude, with ANTHROPIC_API_KEY
 ```
 
-The script starts snapreacherd (the API and the UI on `127.0.0.1:7780`), builds the agent template, runs the agent, restarts step 3, and prints the steps, the comparison and the clone report. To open the UI from another machine, forward the port over SSH (`infra/boxd/ui-tunnel.sh` does it for the boxd setup).
+The script starts snapreacherd (the API and the UI on `127.0.0.1:7780`), builds the agent template, runs the agent, restarts step 3, and prints the steps, the comparison and the clone report. To open the UI from another machine, forward the port over SSH (`infra/boxd/ui-tunnel.sh` does it for the boxd setup). Once a template exists, **New run** in the UI starts the agent again on the same task, and **Restart here** on any step forks it.
 
 Without Virtax, `npm run gateway` uses a mock provider, and `npm test` runs the unit tests.
 

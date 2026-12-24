@@ -68,7 +68,13 @@ export class VirtaxProvider implements ComputeProvider {
     const bootId = point.disks["boot"];
     if (!bootId) throw new Error(`point ${pointId} has no boot disk`);
     const boot = await this.client.disk.copy(bootId, { name: opts.name ? `${opts.name}-boot` : undefined }, { wait: true });
-    const network = opts.network ? nid(opts.network) : this.netOf.get(point.of);
+    let network = opts.network ? nid(opts.network) : this.netOf.get(point.of);
+    if (!network) {
+      // after a restart the map is empty: ask Virtax which network the source machine is on
+      const src = await this.client.machine.get(mid(point.of)).catch(() => undefined);
+      if (src) this.remember(src);
+      network = this.netOf.get(point.of);
+    }
     if (!network) throw new Error(`no network for a fork of ${point.of}; pass opts.network`);
     const m = await this.client.machine.create(
       {

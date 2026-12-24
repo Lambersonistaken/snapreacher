@@ -15,6 +15,7 @@ export const THEME_STORAGE_KEY = "boardui:theme";
 export const THEME_CHANGE_EVENT = "boardui:theme-change";
 
 const THEME_TRANSITION_DURATION = 820;
+const ANIMATE_THEME = false;
 const THEME_TRANSITION_EASING = "cubic-bezier(0.16, 1, 0.3, 1)";
 const THEME_TRANSITION_STYLE_ID = "boardui-theme-transition-style";
 
@@ -150,8 +151,13 @@ export async function applyThemeWithTransition(
 
   const transitionDocument = document as ViewTransitionDocument;
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (!transitionDocument.startViewTransition || reduceMotion) {
+  // Snapreacher: switch at once. The circle reveal over a page this large took most of a second;
+  // per-element color transitions are held off for a frame so nothing fades on its own.
+  if (!ANIMATE_THEME || !transitionDocument.startViewTransition || reduceMotion) {
+    const root = document.documentElement;
+    root.classList.add("theme-transitioning");
     applyTheme(theme);
+    requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove("theme-transitioning")));
     return;
   }
   if (themeTransitionRunning) return;

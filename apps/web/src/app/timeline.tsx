@@ -1,5 +1,5 @@
 // The step list of one run: what the agent sent, what came back, and "restart from here".
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { RiArrowGoBackLine, RiCornerDownRightLine, RiHistoryLine } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
@@ -146,18 +146,25 @@ export function Timeline({ steps, onFork }: { steps: Step[] | undefined; onFork:
           }}
         </TableBody>
       </Table>
-      <StepDetail step={current} onFork={onFork} />
+      <StepDetail key={current.id} step={current} onFork={onFork} />
     </div>
   );
 }
 
 function StepDetail({ step, onFork }: { step: Step; onFork: (step: Step) => void }) {
   const [view, setView] = useState<"readable" | "raw">("readable");
-  const req = usePoll(() => api.artifact(step.request_artifact), 60_000, [step.request_artifact]);
-  const res = usePoll(step.response_artifact ? () => api.artifact(step.response_artifact!) : null, 60_000, [step.response_artifact]);
+  // artifacts never change: poll quickly until one has loaded (a live run's newest answer can lag
+  // its step row for a moment), then rarely
+  const [reqLoaded, setReqLoaded] = useState(false);
+  const [resLoaded, setResLoaded] = useState(false);
+  const req = usePoll(() => api.artifact(step.request_artifact), reqLoaded ? 60_000 : 2000, [step.request_artifact]);
+  const res = usePoll(step.response_artifact ? () => api.artifact(step.response_artifact!) : null, resLoaded ? 60_000 : 2000, [step.response_artifact]);
+  useEffect(() => setReqLoaded(req.data !== undefined), [req.data]);
+  useEffect(() => setResLoaded(res.data !== undefined), [res.data]);
   const turn = step.kind === "llm" ? asLlmTurn(req.data, res.data) : null;
   const source = step.inherited_from ? "from before the restart" : (step.response_source ?? undefined);
-  const pending = <Empty>{step.status === "failed" ? `Failed: ${step.error}` : "Waiting for the answer…"}</Empty>;
+  const pending = <Empty>{step.status === "failed" ? `Failed: ${step.error}` : step.response_artifact ? "Loading the answer…" : "Waiting for the answer…"}</Empty>;
+  const answered = !!step.response_artifact && res.data !== undefined;
 
   return (
     <div className="flex flex-col gap-3 rounded-2xl border border-separator-border p-4">
@@ -185,12 +192,12 @@ function StepDetail({ step, onFork }: { step: Step; onFork: (step: Step) => void
       {turn && view === "readable" ? (
         <div className="grid gap-6 lg:grid-cols-2">
           <LlmRequest req={turn.req} />
-          {step.response_artifact ? <LlmResponse res={turn.res} note={source} /> : pending}
+          {answered ? <LlmResponse res={turn.res} note={source} /> : pending}
         </div>
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
           <MessageView title={`Request #${step.seq}`} message={req.data} note="secrets redacted" />
-          {step.response_artifact ? <MessageView title={`Answer #${step.seq}`} message={res.data} note={source} /> : pending}
+          {answered ? <MessageView title={`Answer #${step.seq}`} message={res.data} note={source} /> : pending}
         </div>
       )}
     </div>

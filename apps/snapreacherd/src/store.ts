@@ -229,6 +229,11 @@ export class Store {
     return this.db.prepare("SELECT * FROM templates WHERE id = ?").get(id) as never;
   }
 
+  /** The ready template whose Point a run started from. */
+  templateByPoint(pointId: string): { id: string } | undefined {
+    return this.db.prepare("SELECT id FROM templates WHERE point_id = ? AND status = 'ready' ORDER BY created_at DESC").get(pointId) as never;
+  }
+
   listRuns(): unknown[] {
     return this.db
       .prepare(

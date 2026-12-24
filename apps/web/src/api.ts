@@ -144,6 +144,8 @@ export const api = {
     call<{ branchId: string; machineId: string; forkMs: number }>("/forks", { method: "POST", body: JSON.stringify({ branchId, seq, policy }) }),
   /** A file on a branch's machine, e.g. the agent's /opt/agent/result.json. */
   file: (machineId: string, path: string) => call<{ path: string; content: string }>(`/machines/${encodeURIComponent(machineId)}/file?path=${encodeURIComponent(path)}`),
+  again: (runId: string) =>
+    call<{ runId: string; branchId: string; machineId: string; forkMs: number }>("/runs/again", { method: "POST", body: JSON.stringify({ runId }) }),
   replay: (branchId: string) => call<{ branchId: string; machineId: string; forkMs: number }>("/replays", { method: "POST", body: JSON.stringify({ branchId }) }),
 };
 
