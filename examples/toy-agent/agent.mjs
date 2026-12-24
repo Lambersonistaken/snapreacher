@@ -13,9 +13,14 @@ const log = (m) => {
   appendFileSync("/opt/agent/trace.log", line + "\n");
 };
 
-async function call(step, url, init) {
+const keys = [];
+async function call(step, url, init = {}) {
   const t0 = Date.now();
-  const res = await fetch(url, init);
+  // A fresh idempotency key per call, as payment and job APIs ask for. Drawn after
+  // the fork point, so sibling forks must not share it (docs/spec.md §6).
+  const key = randomUUID();
+  keys.push(key);
+  const res = await fetch(url, { ...init, headers: { ...init.headers, "idempotency-key": key } });
   const text = await res.text();
   log(`step ${step}: ${init?.method ?? "GET"} ${url} → ${res.status} in ${Date.now() - t0} ms`);
   return { status: res.status, text };
@@ -41,6 +46,6 @@ log(ok ? "check passed, finishing the task" : `check failed with ${c.status}, gi
 
 if (ok) await call(4, "https://httpbin.org/anything/report", { method: "POST", body: JSON.stringify(memory) });
 
-const result = { ok, runToken, jitter: Math.random(), notes: memory.notes };
+const result = { ok, runToken, idempotencyKeys: keys, jitter: Math.random(), notes: memory.notes };
 writeFileSync("/opt/agent/result.json", JSON.stringify(result, null, 2));
 log(`done: ${ok ? "success" : "failure"}`);

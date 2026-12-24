@@ -14,7 +14,7 @@
 // new tunnel to the fork replaces it.
 import { EventEmitter } from "node:events";
 import { createServer, type Server, type Socket } from "node:net";
-import { HostFrame, LineSplitter, type GuestFrame, type HttpRequest, type HttpResponse } from "@snapreacher/core";
+import { HostFrame, LineSplitter, type CloneReport, type GuestFrame, type HttpRequest, type HttpResponse } from "@snapreacher/core";
 
 export interface ClonedInfo {
   runId: string;
@@ -28,8 +28,8 @@ export interface ChannelOptions {
   port: number;
   runId: string;
   branchId: string;
-  /** applied before pending requests are resent after a clone */
-  onCloned: (info: ClonedInfo) => Promise<void>;
+  /** applied before pending requests are resent after a clone; its report goes to the host */
+  onCloned: (info: ClonedInfo) => Promise<Omit<CloneReport, "t"> | void>;
   log?: (msg: string) => void;
 }
 
@@ -161,13 +161,15 @@ export class CallChannel extends EventEmitter {
         this.runId = f.runId;
         this.branchId = f.branchId;
         this.generation = f.generation;
-        await this.opts.onCloned(f);
+        const report = await this.opts.onCloned(f);
+        if (report) this.send({ t: "cloneReport", ...report });
         this.emit("cloned", f);
         this.markReady();
         break;
       case "res": {
         const p = this.pending.get(f.seq);
         if (!p) return; // duplicate answer after a resend
+        this.log(`channel: answer for #${f.seq} (${f.source})`);
         this.pending.delete(f.seq);
         p.resolve({ response: f.response, source: f.source });
         break;

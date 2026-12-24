@@ -146,6 +146,15 @@ guestd treats every channel (re)connect as a possible clone:
 
 Kernel entropy injection stays, as defence in depth, and the evaluation reports the kernel as the control case.
 
+**As built (M2):**
+- **Userspace reads the kernel.** Preloads in every agent process (Node `--require`, Python `sitecustomize`) turn the userspace RNG APIs into reads of `/dev/urandom` at call time, so no RNG state is left in memory to copy. A stream the program seeds on purpose (`random.seed(42)`) stays deterministic.
+- **Reseed before release.** On `cloned`, guestd does three things before it resends the pending call:
+  - mixes the host's entropy into the kernel pool;
+  - steps the clock if the skew is above 250 ms;
+  - sends a notice over `/run/snapreacher/clone.sock` and waits up to 1 s for each subscriber's ack. On that notice Python reseeds `random.Random()` instances made before the fork, and Node emits `process.on("snapreacher:cloned")`.
+- **Report.** guestd sends a `cloneReport` frame (skew, stepped, acks, ms), and the gateway stores it on the clone event.
+- Results: `bench/results/2026-12-24-clone-safety.md`. Measured: Virtax restores the guest wall clock itself, so the step is defence in depth. OpenSSL-internal randomness (key generation) is not covered.
+
 ### Branch policies for the pending call and the calls after it
 
 - `recorded`: serve recorded responses while the requests match, and go live at the first mismatch. Every divergence is recorded.

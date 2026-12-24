@@ -20,4 +20,26 @@ export NODE_USE_ENV_PROXY=1 NODE_EXTRA_CA_CERTS="$CA" SSL_CERT_FILE="$CA" REQUES
 
 touch /opt/snapreacher/warm
 while [ ! -f /opt/snapreacher/task.json ]; do sleep 0.05; done
-exec node /opt/agent/agent.mjs /opt/snapreacher/task.json >>/var/log/agent.log 2>&1
+
+# Entry: task.entry, else agent.mjs, else agent.py
+ENTRY=$(node -e 'process.stdout.write(require("/opt/snapreacher/task.json").entry || "")')
+if [ -z "$ENTRY" ]; then
+  if [ -f /opt/agent/agent.mjs ]; then ENTRY=agent.mjs; else ENTRY=agent.py; fi
+fi
+
+# Clone safety in every agent process (docs/spec.md §6), unless this is a "stock" run for the evaluation.
+CS=/opt/snapreacher/clonesafe
+if [ ! -f /opt/snapreacher/clonesafe-off ]; then
+  export NODE_OPTIONS="--require $CS/node.cjs${NODE_OPTIONS:+ $NODE_OPTIONS}"
+  export PYTHONPATH="$CS/python${PYTHONPATH:+:$PYTHONPATH}"
+fi
+
+# The agent is not exec'd: when it exits the machine stays up, so its results can be read and its steps forked.
+cd /opt/agent
+set +e
+case "$ENTRY" in
+  *.py) python3 -u "/opt/agent/$ENTRY" /opt/snapreacher/task.json >>/var/log/agent.log 2>&1 ;;
+  *) node "/opt/agent/$ENTRY" /opt/snapreacher/task.json >>/var/log/agent.log 2>&1 ;;
+esac
+echo $? > /opt/agent/exit-code
+exec sleep infinity

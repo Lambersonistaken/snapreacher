@@ -68,7 +68,24 @@ export const Res = z.object({
   source: z.enum(["recorded", "live", "edited"]),
 });
 
-export const GuestFrame = z.discriminatedUnion("t", [Hello, Req, Ping, Pong]);
+/** guestd -> gateway: what clone safety did in this clone, before any pending call was resent */
+export const CloneReport = z.object({
+  t: z.literal("cloneReport"),
+  generation: z.number().int(),
+  /** guest wall clock minus host time, as found on waking up */
+  clockSkewMs: z.number().int(),
+  clockStepped: z.boolean(),
+  entropyInjected: z.boolean(),
+  /** processes subscribed to clone notices, and how many acknowledged in time */
+  subscribers: z.number().int(),
+  acked: z.number().int(),
+  /** time from the cloned frame to the resend of pending calls */
+  ms: z.number().int(),
+  enabled: z.boolean(),
+});
+export type CloneReport = z.infer<typeof CloneReport>;
+
+export const GuestFrame = z.discriminatedUnion("t", [Hello, Req, CloneReport, Ping, Pong]);
 export const HostFrame = z.discriminatedUnion("t", [Resume, Cloned, Res, Ping, Pong]);
 export type GuestFrame = z.infer<typeof GuestFrame>;
 export type HostFrame = z.infer<typeof HostFrame>;

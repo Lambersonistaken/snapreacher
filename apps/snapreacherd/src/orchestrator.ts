@@ -8,7 +8,7 @@
 // - A fork of step k is a fork of the Point captured while step k was held, so
 //   the clone wakes blocked on call k and resends it under the new branch policy.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { BranchPolicy } from "@snapreacher/core";
@@ -70,13 +70,18 @@ export class Orchestrator {
     this.log(`template ${id}: machine ${m.id} up in ${t.boot_ms} ms`);
 
     t0 = performance.now();
-    await this.provider.exec(m.id, ["mkdir", "-p", "/opt/snapreacher/ca", "/opt/agent"]);
+    await this.provider.exec(m.id, ["mkdir", "-p", "/opt/snapreacher/ca", "/opt/snapreacher/clonesafe/python", "/opt/agent"]);
+    const cs = join(this.opts.repoRoot, "guest/clonesafe");
+    await this.provider.writeFile(m.id, "/opt/snapreacher/clonesafe/node.cjs", readFileSync(join(cs, "node.cjs")));
+    await this.provider.writeFile(m.id, "/opt/snapreacher/clonesafe/python/sitecustomize.py", readFileSync(join(cs, "python/sitecustomize.py")));
     await this.provider.writeFile(m.id, "/opt/snapreacher/guestd.cjs", readFileSync(bundle));
     await this.provider.writeFile(m.id, "/opt/snapreacher/boot.sh", readFileSync(join(this.opts.repoRoot, "guest/image/boot.sh")));
     await this.provider.writeFile(m.id, "/opt/snapreacher/ca/ca.pem", readFileSync(ca.cert));
     await this.provider.writeFile(m.id, "/opt/snapreacher/ca/ca.key", readFileSync(ca.key));
     await this.provider.exec(m.id, ["chmod", "600", "/opt/snapreacher/ca/ca.key"]);
-    await this.provider.writeFile(m.id, "/opt/agent/agent.mjs", readFileSync(join(agentDir, "agent.mjs")));
+    for (const f of readdirSync(agentDir)) {
+      if (statSync(join(agentDir, f)).isFile()) await this.provider.writeFile(m.id, `/opt/agent/${f}`, readFileSync(join(agentDir, f)));
+    }
     await this.provider.writeFile(m.id, "/opt/snapreacher/env", `export SNAPREACHER_RUN=${runId}\nexport SNAPREACHER_BRANCH=${branchId}\n`);
     await this.provider.writeFile(m.id, "/opt/snapreacher/start", "");
     mark("install_ms", t0);
@@ -100,7 +105,8 @@ export class Orchestrator {
     return { templateId: id, pointId, machineId: m.id, timings: t };
   }
 
-  async startRun(o: { templateId: string; task: Record<string, unknown> }) {
+  /** cloneSafe: false makes a "stock" run (and stock forks of it) for the evaluation */
+  async startRun(o: { templateId: string; task: Record<string, unknown>; cloneSafe?: boolean }) {
     const tpl = this.store.getTemplate(o.templateId);
     if (!tpl?.point_id) throw new Error(`template ${o.templateId} is not ready`);
     const runId = this.store.createRun({ agent: tpl.agent, task: JSON.stringify(o.task), templatePointId: tpl.point_id });
@@ -110,6 +116,7 @@ export class Orchestrator {
     const branch = this.store.createBranch({ runId, policy: { mode: "live" }, machineId: m.id });
     this.gateway.attach(m.id);
     await this.gateway.waitForBranch(branch.id, 10_000);
+    if (o.cloneSafe === false) await this.provider.writeFile(m.id, "/opt/snapreacher/clonesafe-off", "");
     await this.provider.writeFile(m.id, "/opt/snapreacher/task.json", JSON.stringify(o.task));
     this.log(`run ${runId}: branch ${branch.id} on ${m.id} (fork ${forkMs} ms)`);
     return { runId, branchId: branch.id, machineId: m.id, forkMs };
@@ -130,6 +137,11 @@ export class Orchestrator {
     await this.gateway.waitForBranch(branch.id, 10_000);
     this.log(`fork ${parent.id}#${o.seq} → ${branch.id} on ${m.id} (${forkMs} ms, ${policy.mode})`);
     return { branchId: branch.id, machineId: m.id, forkMs };
+  }
+
+  async deleteMachine(machineId: string): Promise<void> {
+    this.gateway.detach(machineId);
+    await this.provider.deleteMachine(machineId);
   }
 
   async readFile(machineId: string, path: string): Promise<string> {

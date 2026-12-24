@@ -6,7 +6,7 @@ import type { Orchestrator } from "./orchestrator.js";
 import type { Store } from "./store.js";
 
 const Template = z.object({ agent: z.string().optional(), image: z.string().optional() });
-const Run = z.object({ templateId: z.string(), task: z.record(z.unknown()).default({}) });
+const Run = z.object({ templateId: z.string(), task: z.record(z.unknown()).default({}), cloneSafe: z.boolean().optional() });
 const Fork = z.object({ branchId: z.string(), seq: z.number().int().positive(), policy: BranchPolicy.optional() });
 
 async function body(req: IncomingMessage): Promise<unknown> {
@@ -38,9 +38,14 @@ export function startApi(store: Store, orch: Orchestrator, port: number): void {
         }));
         return send(res, 200, steps);
       }
+      if (req.method === "GET" && parts[0] === "branches" && parts[2] === "clones") return send(res, 200, store.cloneEvents(parts[1]!));
       if (req.method === "GET" && parts[0] === "artifacts" && parts[1]) return send(res, 200, store.getArtifact(parts[1]));
       if (req.method === "GET" && parts[0] === "machines" && parts[2] === "file") {
         return send(res, 200, { path: url.searchParams.get("path"), content: await orch.readFile(parts[1]!, url.searchParams.get("path") ?? "") });
+      }
+      if (req.method === "DELETE" && parts[0] === "machines" && parts[1] && parts.length === 2) {
+        await orch.deleteMachine(parts[1]);
+        return send(res, 200, { deleted: parts[1] });
       }
       send(res, 404, { error: "not found" });
     } catch (e) {

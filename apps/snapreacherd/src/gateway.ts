@@ -83,13 +83,14 @@ export class Gateway {
     while (this.attached.has(machineId)) {
       try {
         const duplex = await this.provider.tunnel(machineId, this.opts.channelPort);
-        backoff = 100;
+        const t0 = Date.now();
         await this.serve(machineId, duplex);
+        if (Date.now() - t0 > 5000) backoff = 100; // it served for a while: reconnect fast
       } catch (e) {
         if (this.attached.has(machineId)) this.log(`tunnel to ${machineId}: ${(e as Error).message}; retrying in ${backoff} ms`);
       }
       await new Promise((r) => setTimeout(r, backoff));
-      backoff = Math.min(backoff * 2, 2000);
+      backoff = Math.min(backoff * 2, 5000);
     }
   }
 
@@ -134,6 +135,12 @@ export class Gateway {
           return;
         case "hello":
           link.branchId = this.onHello(link, frame);
+          return;
+        case "cloneReport":
+          if (link.branchId) {
+            this.store.setCloneReport(link.branchId, frame.generation, frame);
+            this.log(`clone safety on ${link.branchId} (gen ${frame.generation}): skew ${frame.clockSkewMs} ms${frame.clockStepped ? " → stepped" : ""}, acks ${frame.acked}/${frame.subscribers}, ${frame.ms} ms${frame.enabled ? "" : " [disabled]"}`);
+          }
           return;
         case "req":
           if (frame.branchId !== link.branchId) {

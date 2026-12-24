@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS points (
 );
 CREATE TABLE IF NOT EXISTS clone_events (
   id TEXT PRIMARY KEY, from_branch_id TEXT, branch_id TEXT NOT NULL, machine_id TEXT,
-  generation INTEGER NOT NULL, resent_seqs_json TEXT NOT NULL, at INTEGER NOT NULL
+  generation INTEGER NOT NULL, resent_seqs_json TEXT NOT NULL, at INTEGER NOT NULL, report_json TEXT
 );
 CREATE TABLE IF NOT EXISTS templates (
   id TEXT PRIMARY KEY, image TEXT NOT NULL, agent TEXT NOT NULL, point_id TEXT, run_id TEXT NOT NULL,
@@ -86,6 +86,11 @@ export class Store {
     this.db = new Database(join(dataDir, "snapreacher.sqlite"));
     this.db.pragma("journal_mode = WAL");
     this.db.exec(SCHEMA);
+    try {
+      this.db.exec("ALTER TABLE clone_events ADD COLUMN report_json TEXT"); // databases made before M2
+    } catch {
+      /* already there */
+    }
   }
 
   // ---------- artifacts ----------
@@ -213,6 +218,17 @@ export class Store {
       .prepare("INSERT INTO points (id, provider_point_id, branch_id, seq, capture_ms, created_at) VALUES (?, ?, ?, ?, ?, ?)")
       .run(id, p.providerPointId, p.branchId, p.seq, p.captureMs, Date.now());
     return id;
+  }
+
+  setCloneReport(branchId: string, generation: number, report: unknown): void {
+    this.db.prepare("UPDATE clone_events SET report_json = ? WHERE branch_id = ? AND generation = ?").run(JSON.stringify(report), branchId, generation);
+  }
+
+  cloneEvents(branchId: string): unknown[] {
+    return (this.db.prepare("SELECT * FROM clone_events WHERE branch_id = ? ORDER BY at").all(branchId) as Array<Record<string, unknown>>).map((r) => ({
+      ...r,
+      report: r.report_json ? JSON.parse(r.report_json as string) : null,
+    }));
   }
 
   insertCloneEvent(e: { fromBranchId?: string; branchId: string; machineId?: string; generation: number; resentSeqs: number[] }): void {

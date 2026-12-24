@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { generateCACertificate, getLocal } from "mockttp";
 import type { HttpRequest } from "@snapreacher/core";
 import { CallChannel } from "./channel.js";
+import { CloneSafety } from "./clonesafety.js";
 
 const env = (k: string, d?: string) => {
   const v = process.env[k] ?? d;
@@ -22,8 +23,11 @@ const BRANCH = env("SNAPREACHER_BRANCH", "dev-branch");
 const PORT = Number(env("SNAPREACHER_PROXY_PORT", "8080"));
 const CA_DIR = env("SNAPREACHER_CA_DIR", "/etc/snapreacher/ca");
 const REQUEST_TIMEOUT_MS = Number(env("SNAPREACHER_REQUEST_TIMEOUT_MS", "300000"));
+const CLONE_SOCK = env("SNAPREACHER_CLONE_SOCK", "/run/snapreacher/clone.sock");
+/** present = a "stock" run for the evaluation: clone safety measures but changes nothing */
+const CLONESAFE_OFF = env("SNAPREACHER_CLONESAFE_OFF_FILE", "/opt/snapreacher/clonesafe-off");
 
-const log = (m: string) => console.error(`[guestd] ${m}`);
+const log = (m: string) => console.error(`${new Date().toISOString()} [guestd] ${m}`);
 
 /** Hop-by-hop and proxy headers never go upstream. */
 const DROP = new Set(["connection", "keep-alive", "proxy-connection", "proxy-authorization", "transfer-encoding", "upgrade", "te", "trailer"]);
@@ -45,15 +49,14 @@ async function loadCA(): Promise<{ keyPath: string; certPath: string }> {
 }
 
 async function main(): Promise<void> {
+  const safety = new CloneSafety(CLONE_SOCK, () => !existsSync(CLONESAFE_OFF), log);
+  await safety.start();
   const channel = new CallChannel({
     port: CHANNEL_PORT,
     runId: RUN,
     branchId: BRANCH,
     log,
-    // M2: entropy injection (RNDADDENTROPY), clock step, notifying SDK subscribers.
-    onCloned: async (info) => {
-      log(`clone safety hooks pending (M2): generation ${info.generation}`);
-    },
+    onCloned: (info) => safety.onCloned(info),
   });
   await channel.start();
 
