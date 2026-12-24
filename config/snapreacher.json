@@ -2,7 +2,8 @@
   "//": "Rules only, never secret values. Real values come from the host env, or from the secrets file snapreacherd loads (SNAPREACHER_SECRETS_FILE, default ~/.snapreacher/secrets.env). The machine only ever sends the placeholder.",
   "secrets": [
     { "host": "api.anthropic.com", "header": "authorization", "env": "ANTHROPIC_API_KEY", "placeholder": "snapreacher-placeholder" },
-    { "host": "api.anthropic.com", "header": "x-api-key", "env": "ANTHROPIC_API_KEY", "placeholder": "snapreacher-placeholder" }
+    { "host": "api.anthropic.com", "header": "x-api-key", "env": "ANTHROPIC_API_KEY", "placeholder": "snapreacher-placeholder" },
+    { "host": "api.openai.com", "header": "authorization", "env": "OPENAI_API_KEY", "placeholder": "snapreacher-placeholder" }
   ],
   "checkpoint": "every"
 }

@@ -1,21 +1,24 @@
 #!/usr/bin/env bash
-# The Claude coding agent on a Virtax node: template → run → fork a mid-run step live → diff.
+# The coding agent on a Virtax node: template → run → fork a mid-run step live → diff.
 #
 # Runs on the Virtax host (L2), with VIRTAX_API / VIRTAX_API_KEY in the env (infra/boxd/l2-run.sh sets them).
-# The Anthropic key is read by snapreacherd from ~/.snapreacher/secrets.env (infra/boxd/README.md, "API key");
+# The API key is read by snapreacherd from ~/.snapreacher/secrets.env (infra/boxd/README.md, section 5);
 # it never enters the agent's machine, which only ever sends a placeholder.
 #
-#   FORK_AT=3   which step to fork (a Claude call) for a second attempt from the same moment
-#   TASK='{}'   the task JSON, e.g. '{"effort":"low"}'
+#   LLM=anthropic   or openai: which model API the agent calls
+#   FORK_AT=3       which step to fork (a model call) for a second attempt from the same moment
+#   TASK='{}'       the task JSON, e.g. '{"effort":"low"}' or '{"model":"gpt-5.4"}'; LLM is merged in
 set -euo pipefail
 cd ~/snapreacher
 DATA=${DATA:-$HOME/snapreacher-data}
 API=http://127.0.0.1:7780
 FORK_AT=${FORK_AT:-3}
-TASK=${TASK:-'{}'}
+LLM=${LLM:-anthropic}
+TASK=$(echo "${TASK:-"{}"}" | jq -c --arg llm "$LLM" '. + {llm: $llm}')
+KEY=$([ "$LLM" = openai ] && echo OPENAI_API_KEY || echo ANTHROPIC_API_KEY)
 j() { curl -sf -H 'content-type: application/json' "$@"; }
 
-[ -f ~/.snapreacher/secrets.env ] || echo "warning: ~/.snapreacher/secrets.env is missing: Claude calls will fail with 401"
+grep -qs "^$KEY=" ~/.snapreacher/secrets.env || echo "warning: $KEY is not in ~/.snapreacher/secrets.env: the model calls will fail with 401"
 
 # restart, so the gateway reads the secrets file
 pkill -f 'apps/snapreacherd/src/main.ts' 2>/dev/null || true

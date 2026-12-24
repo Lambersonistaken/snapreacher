@@ -8,6 +8,7 @@
     "build": "esbuild src/agent.ts --bundle --platform=node --target=node22 --format=esm --outfile=agent.mjs --log-level=warning --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\""
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.25.0"
+    "@anthropic-ai/sdk": "^1.25.0",
+    "openai": "^7.82.1"
   }
 }

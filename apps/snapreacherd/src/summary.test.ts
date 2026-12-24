@@ -15,6 +15,24 @@ describe("step summary", () => {
     const res = msg({ type: "message", content: [{ type: "thinking", thinking: "" }, { type: "tool_use", id: "t2", name: "write_file", input: { path: "src/slugify.js", content: "…" } }], stop_reason: "tool_use" }, { status: 200 });
     expect(summarize(req as never, res as never)).toEqual({ ask: "turn 2, after run_tests", answer: "calls write_file(src/slugify.js)" });
   });
+  it("reads an OpenAI Chat Completions tool-call turn", () => {
+    const tc = (id: string, name: string, args: unknown) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
+    const req = msg({
+      messages: [
+        { role: "system", content: "sys" },
+        { role: "user", content: "fix it" },
+        { role: "assistant", content: null, tool_calls: [tc("c1", "run_tests", {}), tc("c2", "write_file", { path: "../x" })] },
+        { role: "tool", tool_call_id: "c1", content: "exit code 1" },
+        { role: "tool", tool_call_id: "c2", content: "error: ../x is outside the project" },
+      ],
+    });
+    const res = msg({ object: "chat.completion", choices: [{ message: { role: "assistant", content: null, tool_calls: [tc("c3", "read_file", { path: "src/duration.js" })] }, finish_reason: "tool_calls" }] }, { status: 200 });
+    expect(summarize(req as never, res as never)).toEqual({ ask: "turn 2, after run_tests, write_file (error)", answer: "calls read_file(src/duration.js)" });
+    const first = msg({ messages: [{ role: "system", content: "sys" }, { role: "user", content: "The tests fail." }] });
+    const done = msg({ object: "chat.completion", choices: [{ message: { role: "assistant", content: "All pass." }, finish_reason: "stop" }] }, { status: 200 });
+    expect(summarize(first as never, done as never)).toEqual({ ask: "turn 1: “The tests fail.”", answer: "says “All pass.”" });
+    expect(summarize(first as never, msg({ error: { message: "Incorrect API key provided" } }, { status: 401 }) as never).answer).toBe("error: Incorrect API key provided");
+  });
   it("reads a final text answer and plain JSON", () => {
     const done = msg({ type: "message", content: [{ type: "text", text: "All 9 tests pass now." }], stop_reason: "end_turn" }, { status: 200 });
     expect(summarize(msg({ messages: [{ role: "user", content: "go" }] }) as never, done as never).answer).toBe("says “All 9 tests pass now.”");

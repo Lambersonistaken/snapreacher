@@ -1,5 +1,6 @@
 // One line per step for the timeline: what the agent asked for and what came back.
-// Knows the Anthropic Messages API shape (the coding agent's calls); any other JSON or text gets a short generic line.
+// Knows the Anthropic Messages API and OpenAI Chat Completions shapes (the coding agent's calls);
+// any other JSON or text gets a short generic line.
 import type { HttpRequest, HttpResponse } from "@snapreacher/core";
 import { plainBody } from "./http.js";
 
@@ -64,6 +65,53 @@ function anthropicAsk(j: Record<string, unknown>): string | null {
   return `turn ${turn}, after ${names.join(", ")}`;
 }
 
+type OaCall = { id?: string; function?: { name?: string; arguments?: string } };
+type OaMessage = { role: string; content?: unknown; tool_calls?: OaCall[]; tool_call_id?: string; refusal?: string | null };
+
+/** read_file(src/slugify.js) from an OpenAI tool call, whose arguments are a JSON string. */
+function oaCall(c: OaCall): string {
+  let input: Record<string, unknown> = {};
+  try {
+    input = JSON.parse(c.function?.arguments || "{}") as Record<string, unknown>;
+  } catch {
+    /* shown without its argument */
+  }
+  return call({ name: c.function?.name, input });
+}
+
+function openaiAnswer(j: Record<string, unknown>): string | null {
+  if (j.error && typeof j.error === "object") return `error: ${clip((j.error as { message?: string }).message ?? "unknown")}`;
+  if (j.object !== "chat.completion" || !Array.isArray(j.choices)) return null;
+  const choice = j.choices[0] as { message?: OaMessage; finish_reason?: string } | undefined;
+  const m = choice?.message;
+  if (m?.tool_calls?.length) return `calls ${m.tool_calls.map(oaCall).join(", ")}`;
+  if (m?.refusal) return "refused";
+  if (typeof m?.content === "string" && m.content) return `says “${clip(m.content, 80)}”`;
+  return `stopped: ${choice?.finish_reason ?? "?"}`;
+}
+
+function openaiAsk(messages: OaMessage[]): string {
+  const turn = messages.filter((m) => m.role === "assistant").length + 1;
+  const last = messages.at(-1);
+  if (last?.role !== "tool") return `turn ${turn}: “${clip(typeof last?.content === "string" ? last.content : "", 60)}”`;
+  // the trailing tool messages answer the assistant message just before them
+  let i = messages.length;
+  while (i > 0 && messages[i - 1]!.role === "tool") i--;
+  const calls = messages[i - 1]?.tool_calls ?? [];
+  const names = messages.slice(i).map((t) => {
+    const c = calls.find((x) => x.id === t.tool_call_id);
+    const err = typeof t.content === "string" && /^error: |^the arguments were not valid JSON/.test(t.content);
+    return `${c?.function?.name ?? "tool"}${err ? " (error)" : ""}`;
+  });
+  return `turn ${turn}, after ${names.join(", ")}`;
+}
+
+/** OpenAI requests start with a system message or carry tool_calls/role "tool"; Anthropic keeps system outside messages. */
+function isOpenAIRequest(j: Record<string, unknown>): boolean {
+  const ms = j.messages as OaMessage[];
+  return ms.some((m) => m.role === "system" || m.role === "tool" || Array.isArray(m.tool_calls));
+}
+
 function generic(j: unknown, raw: string): string | null {
   if (j && typeof j === "object" && !Array.isArray(j)) {
     const keys = Object.keys(j);
@@ -75,9 +123,14 @@ function generic(j: unknown, raw: string): string | null {
 
 export function summarize(req: HttpRequest, res: HttpResponse | null): StepSummary {
   const rj = json(req);
-  const ask = rj && typeof rj === "object" ? anthropicAsk(rj as Record<string, unknown>) : null;
+  let ask: string | null = null;
+  if (rj && typeof rj === "object" && Array.isArray((rj as { messages?: unknown }).messages)) {
+    const r = rj as Record<string, unknown>;
+    ask = isOpenAIRequest(r) ? openaiAsk(r.messages as OaMessage[]) : anthropicAsk(r);
+  }
   if (!res) return { ask, answer: null };
   const aj = json(res);
-  const answer = (aj && typeof aj === "object" && !Array.isArray(aj) ? anthropicAnswer(aj as Record<string, unknown>) : null) ?? generic(aj, plainBody(res).toString("utf8"));
+  const obj = aj && typeof aj === "object" && !Array.isArray(aj) ? (aj as Record<string, unknown>) : null;
+  const answer = (obj ? (anthropicAnswer(obj) ?? openaiAnswer(obj)) : null) ?? generic(aj, plainBody(res).toString("utf8"));
   return { ask, answer };
 }

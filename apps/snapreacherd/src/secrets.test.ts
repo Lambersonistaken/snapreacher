@@ -21,4 +21,16 @@ describe("secret injection", () => {
     expect(injectSecrets(cfg, req("https://evil.example.com/v1/messages", bearer), warn).authorization).toBe(`Bearer ${PH}`);
     delete process.env.ANTHROPIC_API_KEY;
   });
+  it("keeps each provider's key on its own host", () => {
+    process.env.ANTHROPIC_API_KEY = "anthropic-test-value";
+    process.env.OPENAI_API_KEY = "openai-test-value";
+    const bearer = { authorization: `Bearer ${PH}` };
+    const warn = (m: string) => {
+      throw new Error(m);
+    };
+    expect(injectSecrets(cfg, req("https://api.openai.com/v1/chat/completions", bearer), warn).authorization).toBe("Bearer openai-test-value");
+    expect(injectSecrets(cfg, req("https://api.anthropic.com/v1/messages", bearer), warn).authorization).toBe("Bearer anthropic-test-value");
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.OPENAI_API_KEY;
+  });
 });

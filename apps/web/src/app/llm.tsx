@@ -1,4 +1,5 @@
-// A Claude Messages API call, shown as the turn it is: what the agent sent, what the model said and did.
+// A model API call, shown as the turn it is: what the agent sent, what the model said and did.
+// Claude Messages API calls are read as they are; OpenAI Chat Completions calls are translated into the same shape.
 // Bodies are untrusted recordings: everything here renders as text, never as HTML.
 import { RiChatQuoteLine, RiErrorWarningLine, RiLightbulbLine, RiToolsLine } from "@remixicon/react";
 import { Chip } from "@/components/base/badges/chip";
@@ -42,12 +43,85 @@ function parse<T>(m: HttpMessage | undefined): T | null {
   }
 }
 
-/** Both sides parse as a Messages API call. */
+type OaCall = { id?: string; function?: { name?: string; arguments?: string } };
+type OaMessage = { role: string; content?: unknown; tool_calls?: OaCall[]; tool_call_id?: string; refusal?: string | null };
+interface OaRequest {
+  model?: string;
+  messages: OaMessage[];
+  reasoning_effort?: string;
+}
+interface OaResponse {
+  object?: string;
+  model?: string;
+  choices?: { message?: OaMessage; finish_reason?: string }[];
+  usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } };
+  error?: { type?: string; code?: string; message?: string };
+}
+
+const isOpenAI = (rq: { messages: { role: string; tool_calls?: unknown }[] }) =>
+  rq.messages.some((m) => m.role === "system" || m.role === "tool" || Array.isArray(m.tool_calls));
+
+function oaUse(c: OaCall): Block {
+  let input: Record<string, unknown>;
+  try {
+    input = JSON.parse(c.function?.arguments || "{}") as Record<string, unknown>;
+  } catch {
+    input = { arguments: c.function?.arguments ?? "" };
+  }
+  return { type: "tool_use", id: c.id, name: c.function?.name, input };
+}
+
+const oaText = (c: unknown) => (typeof c === "string" ? c : Array.isArray(c) ? resultText(c) : "");
+
+/** OpenAI messages as Messages API turns: tool calls become tool_use blocks, a run of tool messages one user turn of results. */
+function fromOpenAIRequest(rq: OaRequest): AnthropicRequest {
+  const messages: Msg[] = [];
+  for (const m of rq.messages) {
+    if (m.role === "system" || m.role === "developer") continue;
+    if (m.role === "tool") {
+      const block: Block = { type: "tool_result", tool_use_id: m.tool_call_id, content: oaText(m.content) };
+      block.is_error = /^error: |^the arguments were not valid JSON/.test(String(block.content));
+      const last = messages.at(-1);
+      if (last?.role === "user" && Array.isArray(last.content) && last.content.every((b) => b.type === "tool_result")) last.content.push(block);
+      else messages.push({ role: "user", content: [block] });
+    } else if (m.role === "assistant") {
+      const text = oaText(m.content);
+      messages.push({ role: "assistant", content: [...(text ? [{ type: "text", text }] : []), ...(m.tool_calls ?? []).map(oaUse)] });
+    } else messages.push({ role: m.role, content: oaText(m.content) });
+  }
+  return { model: rq.model, messages, output_config: rq.reasoning_effort ? { effort: rq.reasoning_effort } : undefined };
+}
+
+function fromOpenAIResponse(rs: OaResponse): AnthropicResponse | null {
+  if (rs.error) return { type: "error", error: { type: rs.error.code ?? rs.error.type, message: rs.error.message } };
+  const choice = rs.choices?.[0];
+  if (rs.object !== "chat.completion" || !choice) return null;
+  const m = choice.message ?? { role: "assistant" };
+  const content: Block[] = [];
+  const text = oaText(m.content);
+  if (text) content.push({ type: "text", text });
+  if (m.refusal) content.push({ type: "text", text: `Refused: ${m.refusal}` });
+  content.push(...(m.tool_calls ?? []).map(oaUse));
+  const u = rs.usage;
+  return {
+    type: "message",
+    content,
+    stop_reason: choice.finish_reason,
+    model: rs.model,
+    usage: u ? { input_tokens: u.prompt_tokens, output_tokens: u.completion_tokens, cache_read_input_tokens: u.prompt_tokens_details?.cached_tokens } : undefined,
+  };
+}
+
+/** Both sides parse as a model API call (Claude Messages or OpenAI Chat Completions). */
 export function asLlmTurn(req: HttpMessage | undefined, res: HttpMessage | undefined) {
-  const rq = parse<AnthropicRequest>(req);
+  const rq = parse<AnthropicRequest & OaRequest>(req);
   if (!rq || !Array.isArray(rq.messages)) return null;
+  if (isOpenAI(rq)) {
+    const rs = parse<OaResponse>(res);
+    return { req: fromOpenAIRequest(rq), res: rs ? fromOpenAIResponse(rs) : null };
+  }
   const rs = parse<AnthropicResponse>(res);
-  return { req: rq, res: rs && (rs.type === "message" || rs.type === "error") ? rs : null };
+  return { req: rq as AnthropicRequest, res: rs && (rs.type === "message" || rs.type === "error") ? rs : null };
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n… (${s.length - n} more characters; see Raw)` : s);
@@ -158,7 +232,7 @@ function ToolCall({ b }: { b: Block }) {
 
 /** What the model answered: its reasoning summary, its words, the tools it called. */
 export function LlmResponse({ res, note }: { res: AnthropicResponse | null; note?: string }) {
-  if (!res) return <p className="text-body-2-regular text-text-tertiary">The answer is not a Messages API response; see Raw.</p>;
+  if (!res) return <p className="text-body-2-regular text-text-tertiary">The answer is not a model API response; see Raw.</p>;
   const u = res.usage;
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -194,7 +268,7 @@ export function LlmResponse({ res, note }: { res: AnthropicResponse | null; note
       )}
       {res.type === "message" ? (
         <div className="flex flex-wrap items-center gap-2 text-caption-1-regular text-text-tertiary">
-          <Chip variant="caption" color={res.stop_reason === "end_turn" ? "lime" : res.stop_reason === "tool_use" ? "cyan" : "orange"}>
+          <Chip variant="caption" color={res.stop_reason === "end_turn" || res.stop_reason === "stop" ? "lime" : res.stop_reason === "tool_use" || res.stop_reason === "tool_calls" ? "cyan" : "orange"}>
             {res.stop_reason ?? "?"}
           </Chip>
           {u ? (
