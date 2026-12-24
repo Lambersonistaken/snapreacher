@@ -61,7 +61,7 @@ export interface Step {
   finished_at: number | null;
   inherited_from: string | null;
   /** one line each: what the call was for, what came back (apps/snapreacherd/src/summary.ts) */
-  summary: { ask: string | null; answer: string | null };
+  summary: { ask: string | null; answer: string | null; turn?: LlmTurn };
 }
 
 export interface CloneReport {
@@ -95,6 +95,18 @@ export interface StepView {
   source: PolicyMode | null;
   diverged: boolean;
   inheritedFrom: string | null;
+}
+
+/** A model call in structured form (apps/snapreacherd/src/summary.ts); app/human.ts puts it in plain words. */
+export interface LlmTurn {
+  turn: number;
+  sent: { kind: "prompt"; text: string } | { kind: "results"; results: { name: string; error: boolean; last?: string }[] } | { kind: "other" };
+  got?:
+    | { kind: "calls"; calls: { name: string; arg?: string }[] }
+    | { kind: "says"; text: string }
+    | { kind: "error"; text: string }
+    | { kind: "refused" }
+    | { kind: "stopped"; reason: string };
 }
 
 export interface DiffRow {
@@ -148,7 +160,7 @@ export function branchLabel(b: Branch): string {
   if (!b.parent_branch_id) return "original";
   const tag = b.id.replace(/^br_/, "").slice(0, 4); // tells sibling forks apart
   if (b.fork_seq === 0) return `replay · ${tag}`;
-  return `fork @ step ${b.fork_seq} · ${tag}`;
+  return `restart @ step ${b.fork_seq} · ${tag}`;
 }
 
 /** What a branch is, in one plain sentence. */
@@ -158,12 +170,12 @@ export function describeBranch(b: Branch, all: Branch[]): string {
   const from = parent ? branchLabel(parent) : b.parent_branch_id;
   const p = policyOf(b);
   if (b.fork_seq === 0) {
-    return `Replay of ${from} from the start, with its recorded answers.`;
+    return `${from[0]!.toUpperCase()}${from.slice(1)}, replayed from the start with its recorded answers.`;
   }
-  const at = `From ${from}, step ${b.fork_seq}`;
-  if (p.mode === "edited") return `${at}, with your edited answer.`;
-  if (p.mode === "recorded") return `${at}, with the same answer.`;
-  return `${at}, asked again live.`;
+  const at = `Restarted at step ${b.fork_seq} of ${from}`;
+  if (p.mode === "edited") return `${at}, with an answer you wrote.`;
+  if (p.mode === "recorded") return `${at}, with the same answer as before.`;
+  return `${at}; the model was asked again.`;
 }
 
 /** Base64 to text. Recorded bodies are untrusted: they are only ever shown as text. */

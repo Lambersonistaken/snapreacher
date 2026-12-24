@@ -96,7 +96,7 @@ export function App() {
       <header className="flex flex-wrap items-center gap-4 px-6 pt-5 pb-4">
         <div className="flex items-baseline gap-2">
           <span className="text-title-3-semibold">Snapreacher</span>
-          <span className="text-body-2-regular text-text-tertiary">rewind and fork AI agent runs</span>
+          <span className="text-body-2-regular text-text-tertiary">restart AI agent runs from any step</span>
         </div>
         <Select aria-label="Run" selectedKey={runId ?? null} onSelectionChange={(k) => { setRunId(String(k)); setBranchId(undefined); }} className="min-w-80" size="sm">
           {(runs.data ?? []).map((r) => (
@@ -139,7 +139,7 @@ export function App() {
       ) : (
         <main className="grid gap-4 px-6 pb-8 lg:grid-cols-[300px_minmax(0,1fr)]">
           <aside className="h-max rounded-3xl border border-border-button-default bg-background-primary-default p-3">
-            <h2 className="px-2 pt-1 pb-2 text-headline-semibold">Runs &amp; forks</h2>
+            <h2 className="px-2 pt-1 pb-2 text-headline-semibold">Runs</h2>
             {branches.data ? (
               <BranchTree branches={branches.data} selected={branchId} onSelect={(id) => setBranchId(id)} />
             ) : (
@@ -216,23 +216,19 @@ function TaskLine({ run }: { run: Run }) {
 }
 
 function BranchHeader({ branch, branches, steps }: { branch: Branch; branches: Branch[]; steps: Step[] | undefined }) {
-  const p = policyOf(branch);
   const own = steps?.filter((s) => !s.inherited_from).length ?? 0;
   const inherited = (steps?.length ?? 0) - own;
   return (
     <div className="flex flex-col gap-2 px-1">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <h1 className="text-title-3-semibold">{branchLabel(branch)}</h1>
-        <Chip variant="subtle" color={p.mode === "edited" ? "purple" : p.mode === "recorded" ? "gray" : "blue"}>
-          {p.mode === "recorded" ? "replayed" : p.mode}
-        </Chip>
         <span className="text-body-2-regular text-text-secondary">{describeBranch(branch, branches)}</span>
         <TooltipTrigger>
           <AriaButton className="ms-auto rounded font-mono text-caption-1-regular text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring">
             {own + inherited} step{own + inherited === 1 ? "" : "s"}
           </AriaButton>
           <Tooltip className="max-w-80 text-start">
-            {own} made here{inherited ? `, ${inherited} copied from before the fork` : ""}. Branch {branch.id}, machine {branch.machine_id ?? "none"}, clone generation {branch.generation}.
+            {own} made here{inherited ? `, ${inherited} copied from before the restart` : ""}. Branch {branch.id}, machine {branch.machine_id ?? "none"}, clone generation {branch.generation}.
           </Tooltip>
         </TooltipTrigger>
       </div>
@@ -259,9 +255,12 @@ function BranchTree({ branches, selected, onSelect }: { branches: Branch[]; sele
         label={branchLabel(b)}
         icon={null}
         trailingContent={
-          <Chip variant="caption" color={p.mode === "edited" ? "purple" : p.mode === "recorded" ? "gray" : "blue"}>
-            {p.mode === "recorded" ? "replayed" : p.mode}
-          </Chip>
+          // how a restart was answered; an original run needs no chip
+          b.parent_branch_id ? (
+            <Chip variant="caption" color={p.mode === "edited" ? "purple" : p.mode === "recorded" ? "gray" : "blue"}>
+              {b.fork_seq === 0 ? "replay" : p.mode === "edited" ? "your answer" : p.mode === "recorded" ? "same answer" : "asked again"}
+            </Chip>
+          ) : null
         }
       >
         {(children.get(b.id) ?? []).map(render)}

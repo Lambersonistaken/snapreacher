@@ -1,6 +1,6 @@
-// The step timeline of one branch, with a detail pane and "fork from here".
+// The step list of one run: what the agent sent, what came back, and "restart from here".
 import { useState } from "react";
-import { RiCameraLensLine, RiCornerDownRightLine, RiGitBranchLine } from "@remixicon/react";
+import { RiArrowGoBackLine, RiCornerDownRightLine, RiHistoryLine } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "@/components/base/table/table";
@@ -8,18 +8,29 @@ import { Button as AriaButton } from "react-aria-components";
 import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
 import { api, shortUrl, type Step } from "@/api";
 import { cx } from "@/utils/cx";
-import { Empty, Hint, KindChip, MessageView, Ms, SourceChip, StatusChip, usePoll } from "./bits";
+import { Empty, Hint, MessageView, Ms, SourceChip, StatusChip, usePoll } from "./bits";
+import { gotLine, sentLine } from "./human";
 import { asLlmTurn, LlmRequest, LlmResponse } from "./llm";
+
+/** "Agent sent" and "Answer" in plain words; the raw method and URL for a call that is not a model call. */
+function lines(s: Step): { sent: string; sub: string | null; got: string | null; mono: boolean } {
+  const t = s.summary?.turn;
+  if (t) return { sent: sentLine(t), sub: `turn ${t.turn}`, got: gotLine(t), mono: false };
+  return { sent: `${s.method} ${shortUrl(s.url)}`, sub: null, got: s.summary?.answer ?? null, mono: true };
+}
 
 export function Timeline({ steps, onFork }: { steps: Step[] | undefined; onFork: (step: Step) => void }) {
   const [selected, setSelected] = useState<number | null>(null);
   if (!steps) return <Empty>Loading steps…</Empty>;
-  if (!steps.length)
-    return <Empty>No calls yet. Each call the agent makes to the outside world shows up here as a step, with a Point captured while it was held.</Empty>;
+  if (!steps.length) return <Empty>No calls yet. Each call the agent makes to the model shows up here as a step.</Empty>;
   const current = steps.find((s) => s.seq === selected) ?? steps[steps.length - 1]!;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
+      <p className="flex items-center gap-2 text-body-2-regular text-text-secondary">
+        <RiHistoryLine className="size-4 shrink-0 text-foreground-icon-secondary" aria-hidden />
+        Each row is one call to the model. Before each call, the agent's whole computer was saved, so you can restart from any row.
+      </p>
       <Table
         aria-label="Steps"
         size="sm"
@@ -35,134 +46,135 @@ export function Timeline({ steps, onFork }: { steps: Step[] | undefined; onFork:
         <TableHeader>
           <TableColumn isRowHeader>#</TableColumn>
           <TableColumn>
-            <Hint label="Request">What the agent sent out. For a model call: which turn, and which tool results it carried.</Hint>
+            <Hint label="Agent sent">What the agent gave the model on this turn: the task, or the results of what the model asked for last time.</Hint>
           </TableColumn>
           <TableColumn>
-            <Hint label="Response">What came back. For a model call: the tools it chose, or its final words.</Hint>
+            <Hint label="Answer">What the model decided to do next, or its final words.</Hint>
           </TableColumn>
           <TableColumn>
-            <Hint label="Source">live: the real API. replayed: from an earlier run. edited: written by you when forking.</Hint>
+            <Hint label="Answer from">model: the real model answered. recording: played back from an earlier run. edited: an answer you wrote.</Hint>
           </TableColumn>
           <TableColumn>
-            <Hint label="Snapshot">Time to snapshot the whole machine (a Virtax Point) while this call waited. You can fork from it.</Hint>
-          </TableColumn>
-          <TableColumn>
-            <Hint label="Latency">How long the real API took. Empty for replayed or edited answers.</Hint>
+            <Hint label="Timing">saved: time to save the whole computer before the call. model: how long the model took to answer.</Hint>
           </TableColumn>
           <TableColumn>{""}</TableColumn>
         </TableHeader>
         <TableBody items={steps}>
-          {(s) => (
-            <TableRow id={s.id} className={cx("cursor-pointer data-[selected]:bg-background-secondary-default", s.inherited_from && "text-text-tertiary [&_.font-mono]:opacity-70")}>
-              <TableCell>
-                <span className="flex items-center gap-1 font-mono tabular-nums text-text-secondary">
-                  {s.inherited_from ? (
-                    <TooltipTrigger>
-                      <AriaButton aria-label="Inherited step" className="rounded outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring">
-                        <RiCornerDownRightLine className="size-3.5 text-foreground-icon-tertiary" />
-                      </AriaButton>
-                      <Tooltip>From before the fork, copied from the parent run.</Tooltip>
-                    </TooltipTrigger>
-                  ) : null}
-                  {s.seq}
-                </span>
-              </TableCell>
-              <TableCell>
-                <span className="flex min-w-0 max-w-[18rem] flex-col gap-0.5">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <KindChip kind={s.kind} />
-                    <span className="font-mono text-caption-1-medium text-text-tertiary">{s.method}</span>
-                    <span className="truncate font-mono text-caption-1-regular text-text-secondary" title={s.url}>
-                      {shortUrl(s.url)}
-                    </span>
+          {(s) => {
+            const l = lines(s);
+            return (
+              <TableRow id={s.id} className={cx("cursor-pointer data-[selected]:bg-background-secondary-default", s.inherited_from && "text-text-tertiary")}>
+                <TableCell>
+                  <span className="flex items-center gap-1 font-mono tabular-nums text-text-secondary">
+                    {s.inherited_from ? (
+                      <TooltipTrigger>
+                        <AriaButton aria-label="Happened before the restart" className="rounded outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring">
+                          <RiCornerDownRightLine className="size-3.5 text-foreground-icon-tertiary" />
+                        </AriaButton>
+                        <Tooltip>Happened before the restart. Copied from the run this one came from, not run again.</Tooltip>
+                      </TooltipTrigger>
+                    ) : null}
+                    {s.seq}
                   </span>
-                  {s.summary?.ask ? <span className="truncate text-caption-1-regular text-text-tertiary">{s.summary.ask}</span> : null}
-                </span>
-              </TableCell>
-              <TableCell>
-                <span className="flex min-w-0 max-w-[20rem] items-center gap-2">
-                  <StatusChip status={s.response_status} />
-                  {s.summary?.answer ? (
-                    <span className="truncate text-body-2-regular text-text-primary" title={s.summary.answer}>
-                      {s.summary.answer}
+                </TableCell>
+                <TableCell>
+                  <span className="flex min-w-0 max-w-64 flex-col gap-0.5">
+                    <span className={cx("truncate", l.mono ? "font-mono text-caption-1-regular text-text-secondary" : "text-body-2-regular")} title={l.sent}>
+                      {l.sent}
                     </span>
-                  ) : null}
-                </span>
-              </TableCell>
-              <TableCell>
-                <span className="flex items-center gap-1.5">
-                  <SourceChip source={s.response_source} />
-                  {s.diverged ? (
-                    <TooltipTrigger>
-                      <AriaButton className="rounded text-caption-1-semibold text-status-orange-text outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring">
-                        diverged
-                      </AriaButton>
-                      <Tooltip>The agent asked something new here, so the recording had no answer and the call went live.</Tooltip>
-                    </TooltipTrigger>
-                  ) : null}
-                </span>
-              </TableCell>
-              <TableCell>
-                {s.point_id ? (
-                  <span className="flex items-center gap-1">
-                    <RiCameraLensLine className="size-3.5 text-foreground-icon-tertiary" aria-label="Point captured" />
-                    <Ms value={s.hold_ms} />
+                    {l.sub ? <span className="text-caption-1-regular text-text-tertiary">{l.sub}</span> : null}
                   </span>
-                ) : (
-                  <span className="text-text-tertiary">—</span>
-                )}
-              </TableCell>
-              <TableCell>
-                <Ms value={s.upstream_ms} />
-              </TableCell>
-              <TableCell>
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  leadingIcon={RiGitBranchLine}
-                  disabled={!s.point_id}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onFork(s);
-                  }}
-                >
-                  Fork
-                </Button>
-              </TableCell>
-            </TableRow>
-          )}
+                </TableCell>
+                <TableCell>
+                  <span className="flex min-w-0 max-w-80 items-center gap-2">
+                    {/* only a failed call needs its status code */}
+                    {s.response_status !== null && s.response_status >= 300 ? <StatusChip status={s.response_status} /> : null}
+                    {l.got ? (
+                      <span className={cx("truncate text-body-2-medium", s.inherited_from ? "text-text-tertiary" : "text-text-primary")} title={l.got}>
+                        {l.got}
+                      </span>
+                    ) : (
+                      <span className="text-body-2-regular text-text-tertiary">{s.response_artifact ? "—" : "waiting…"}</span>
+                    )}
+                  </span>
+                </TableCell>
+                <TableCell>
+                  <span className="flex items-center gap-1.5">
+                    <SourceChip source={s.response_source} />
+                    {s.diverged ? (
+                      <TooltipTrigger>
+                        <AriaButton className="rounded text-caption-1-semibold text-status-orange-text outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring">
+                          new question
+                        </AriaButton>
+                        <Tooltip>The agent asked something the recording had no answer for, so the real model answered.</Tooltip>
+                      </TooltipTrigger>
+                    ) : null}
+                  </span>
+                </TableCell>
+                <TableCell>
+                  <span className="flex flex-col whitespace-nowrap text-caption-1-regular text-text-tertiary">
+                    <span className="flex gap-1 whitespace-nowrap">saved {s.point_id ? <Ms value={s.hold_ms} /> : "—"}</span>
+                    {s.upstream_ms !== null ? (
+                      <span className="flex gap-1 whitespace-nowrap">
+                        model <Ms value={s.upstream_ms} />
+                      </span>
+                    ) : null}
+                  </span>
+                </TableCell>
+                <TableCell>
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    leadingIcon={RiArrowGoBackLine}
+                    disabled={!s.point_id}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onFork(s);
+                    }}
+                  >
+                    Restart here
+                  </Button>
+                </TableCell>
+              </TableRow>
+            );
+          }}
         </TableBody>
       </Table>
-      <StepDetail step={current} />
+      <StepDetail step={current} onFork={onFork} />
     </div>
   );
 }
 
-function StepDetail({ step }: { step: Step }) {
+function StepDetail({ step, onFork }: { step: Step; onFork: (step: Step) => void }) {
   const [view, setView] = useState<"readable" | "raw">("readable");
   const req = usePoll(() => api.artifact(step.request_artifact), 60_000, [step.request_artifact]);
   const res = usePoll(step.response_artifact ? () => api.artifact(step.response_artifact!) : null, 60_000, [step.response_artifact]);
   const turn = step.kind === "llm" ? asLlmTurn(req.data, res.data) : null;
-  const source = step.inherited_from ? `inherited from ${step.inherited_from}` : (step.response_source ?? undefined);
+  const source = step.inherited_from ? "from before the restart" : (step.response_source ?? undefined);
   const pending = <Empty>{step.status === "failed" ? `Failed: ${step.error}` : "Waiting for the answer…"}</Empty>;
 
   return (
     <div className="flex flex-col gap-3 rounded-2xl border border-separator-border p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-headline-semibold text-text-primary">Step #{step.seq}</h3>
-        {turn ? (
-          <SegmentedControl
-            aria-label="How to show this step"
-            selectedKeys={[view]}
-            onSelectionChange={(keys) => {
-              const k = [...keys][0];
-              if (k) setView(k as "readable" | "raw");
-            }}
-          >
-            <SegmentedControlItem id="readable">Readable</SegmentedControlItem>
-            <SegmentedControlItem id="raw">Raw</SegmentedControlItem>
-          </SegmentedControl>
-        ) : null}
+        <h3 className="text-headline-semibold text-text-primary">Step {step.seq}</h3>
+        <div className="flex items-center gap-2">
+          {turn ? (
+            <SegmentedControl
+              aria-label="How to show this step"
+              selectedKeys={[view]}
+              onSelectionChange={(keys) => {
+                const k = [...keys][0];
+                if (k) setView(k as "readable" | "raw");
+              }}
+            >
+              <SegmentedControlItem id="readable">Readable</SegmentedControlItem>
+              <SegmentedControlItem id="raw">Raw HTTP</SegmentedControlItem>
+            </SegmentedControl>
+          ) : null}
+          <Button size="small" leadingIcon={RiArrowGoBackLine} disabled={!step.point_id} onClick={() => onFork(step)}>
+            Restart from step {step.seq}
+          </Button>
+        </div>
       </div>
       {turn && view === "readable" ? (
         <div className="grid gap-6 lg:grid-cols-2">

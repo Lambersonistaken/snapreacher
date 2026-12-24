@@ -49,8 +49,8 @@ export function usePoll<T>(load: (() => Promise<T>) | null, ms: number, deps: un
 }
 
 const SOURCE: Record<PolicyMode, { color: ChipColor; label: string }> = {
-  live: { color: "blue", label: "live" },
-  recorded: { color: "gray", label: "replayed" },
+  live: { color: "blue", label: "model" },
+  recorded: { color: "gray", label: "recording" },
   edited: { color: "purple", label: "edited" },
 };
 
@@ -84,7 +84,7 @@ export function KindChip({ kind }: { kind: string }) {
 export function Ms({ value, title }: { value: number | null; title?: string }) {
   if (value === null || value === undefined) return <span className="text-text-tertiary">—</span>;
   return (
-    <span title={title} className="font-mono text-body-2-regular tabular-nums text-text-secondary">
+    <span title={title} className="whitespace-nowrap font-mono text-body-2-regular tabular-nums text-text-secondary">
       {value < 1000 ? `${value} ms` : `${(value / 1000).toFixed(1)} s`}
     </span>
   );

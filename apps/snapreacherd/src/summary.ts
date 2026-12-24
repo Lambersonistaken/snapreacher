@@ -1,14 +1,41 @@
 // One line per step for the timeline: what the agent asked for and what came back.
 // Knows the Anthropic Messages API and OpenAI Chat Completions shapes (the coding agent's calls);
 // any other JSON or text gets a short generic line.
+//
+// `turn` is the same content in structured form, so the UI can put it in plain words
+// ("Edit 3 files", "Test results: 1/9 passed") without parsing these strings.
 import type { HttpRequest, HttpResponse } from "@snapreacher/core";
 import { plainBody } from "./http.js";
+
+export interface ToolCall {
+  name: string;
+  /** the most telling argument, e.g. the path */
+  arg?: string;
+}
+export interface ToolResult {
+  name: string;
+  error: boolean;
+  /** the result's last non-empty line, e.g. "1/9 passed" */
+  last?: string;
+}
+export interface LlmTurn {
+  turn: number;
+  sent: { kind: "prompt"; text: string } | { kind: "results"; results: ToolResult[] } | { kind: "other" };
+  got?:
+    | { kind: "calls"; calls: ToolCall[] }
+    | { kind: "says"; text: string }
+    | { kind: "error"; text: string }
+    | { kind: "refused" }
+    | { kind: "stopped"; reason: string };
+}
 
 export interface StepSummary {
   /** what the call was for, e.g. "turn 3, after run_tests" */
   ask: string | null;
   /** what the answer said, e.g. "calls write_file(src/slugify.js)" */
   answer: string | null;
+  /** set for a model call */
+  turn?: LlmTurn;
 }
 
 const clip = (s: string, n = 90) => {
@@ -24,92 +51,137 @@ function json(m: HttpRequest | HttpResponse): unknown {
   }
 }
 
-type Block = { type?: string; name?: string; input?: Record<string, unknown>; text?: string; content?: unknown; is_error?: boolean };
-
-/** read_file(src/slugify.js): the tool and its most telling argument. */
-function call(b: Block): string {
-  const input = b.input ?? {};
-  const arg = typeof input.path === "string" ? input.path : Object.values(input).find((v): v is string => typeof v === "string");
-  return `${b.name ?? "tool"}(${arg ? clip(arg, 40) : ""})`;
+function toolCall(name: string | undefined, input: Record<string, unknown> | undefined): ToolCall {
+  const i = input ?? {};
+  const arg = typeof i.path === "string" ? i.path : Object.values(i).find((v): v is string => typeof v === "string");
+  return { name: name ?? "tool", ...(arg ? { arg: clip(arg, 40) } : {}) };
 }
 
-function anthropicAnswer(j: Record<string, unknown>): string | null {
-  if (j.type === "error") {
-    const err = j.error as { message?: string } | undefined;
-    return `error: ${clip(err?.message ?? "unknown")}`;
-  }
-  if (j.type !== "message" || !Array.isArray(j.content)) return null;
-  const blocks = j.content as Block[];
-  const calls = blocks.filter((b) => b.type === "tool_use").map(call);
-  const text = blocks.filter((b) => b.type === "text").map((b) => b.text ?? "").join(" ");
-  if (calls.length) return `calls ${calls.join(", ")}`;
-  if (j.stop_reason === "refusal") return "refused";
-  if (text) return `says “${clip(text, 80)}”`;
-  return `stopped: ${String(j.stop_reason ?? "?")}`;
+function lastLine(text: string): string | undefined {
+  const line = text.split("\n").map((l) => l.trim()).filter(Boolean).at(-1);
+  return line ? clip(line, 40) : undefined;
 }
 
-function anthropicAsk(j: Record<string, unknown>): string | null {
-  if (!Array.isArray(j.messages)) return null;
-  const messages = j.messages as { role: string; content: unknown }[];
+// ---- Anthropic Messages API ----
+
+type Block = { type?: string; id?: string; name?: string; input?: Record<string, unknown>; text?: string; content?: unknown; tool_use_id?: string; is_error?: boolean };
+
+function blockText(c: unknown): string {
+  if (typeof c === "string") return c;
+  if (Array.isArray(c)) return (c as Block[]).map((b) => (b.type === "text" ? (b.text ?? "") : "")).join("\n");
+  return "";
+}
+
+function anthropicSent(messages: { role: string; content: unknown }[]): LlmTurn {
   const turn = messages.filter((m) => m.role === "user").length;
   const last = messages.at(-1);
-  if (!last || typeof last.content === "string") return `turn ${turn}: “${clip(String(last?.content ?? ""), 60)}”`;
+  if (!last || typeof last.content === "string") return { turn, sent: { kind: "prompt", text: String(last?.content ?? "") } };
   const results = (last.content as Block[]).filter((b) => b.type === "tool_result");
-  if (!results.length) return `turn ${turn}`;
+  if (!results.length) return { turn, sent: { kind: "other" } };
   // name each result after the call it answers, found in the previous assistant message
-  const prev = (messages.at(-2)?.content ?? []) as (Block & { id?: string })[];
-  const names = results.map((r) => {
-    const use = prev.find((b) => b.type === "tool_use" && b.id === (r as { tool_use_id?: string }).tool_use_id);
-    return `${use?.name ?? "tool"}${r.is_error ? " (error)" : ""}`;
-  });
-  return `turn ${turn}, after ${names.join(", ")}`;
+  const prev = (messages.at(-2)?.content ?? []) as Block[];
+  return {
+    turn,
+    sent: {
+      kind: "results",
+      results: results.map((r) => {
+        const use = prev.find((b) => b.type === "tool_use" && b.id === r.tool_use_id);
+        return { name: use?.name ?? "tool", error: !!r.is_error, last: lastLine(blockText(r.content)) };
+      }),
+    },
+  };
 }
+
+function anthropicGot(j: Record<string, unknown>): LlmTurn["got"] | null {
+  if (j.type === "error") return { kind: "error", text: clip((j.error as { message?: string } | undefined)?.message ?? "unknown") };
+  if (j.type !== "message" || !Array.isArray(j.content)) return null;
+  const blocks = j.content as Block[];
+  const calls = blocks.filter((b) => b.type === "tool_use").map((b) => toolCall(b.name, b.input));
+  const text = blocks.filter((b) => b.type === "text").map((b) => b.text ?? "").join(" ");
+  if (calls.length) return { kind: "calls", calls };
+  if (j.stop_reason === "refusal") return { kind: "refused" };
+  if (text) return { kind: "says", text: clip(text, 80) };
+  return { kind: "stopped", reason: String(j.stop_reason ?? "?") };
+}
+
+// ---- OpenAI Chat Completions ----
 
 type OaCall = { id?: string; function?: { name?: string; arguments?: string } };
 type OaMessage = { role: string; content?: unknown; tool_calls?: OaCall[]; tool_call_id?: string; refusal?: string | null };
 
-/** read_file(src/slugify.js) from an OpenAI tool call, whose arguments are a JSON string. */
-function oaCall(c: OaCall): string {
+function oaCall(c: OaCall): ToolCall {
   let input: Record<string, unknown> = {};
   try {
     input = JSON.parse(c.function?.arguments || "{}") as Record<string, unknown>;
   } catch {
     /* shown without its argument */
   }
-  return call({ name: c.function?.name, input });
+  return toolCall(c.function?.name, input);
 }
 
-function openaiAnswer(j: Record<string, unknown>): string | null {
-  if (j.error && typeof j.error === "object") return `error: ${clip((j.error as { message?: string }).message ?? "unknown")}`;
-  if (j.object !== "chat.completion" || !Array.isArray(j.choices)) return null;
-  const choice = j.choices[0] as { message?: OaMessage; finish_reason?: string } | undefined;
-  const m = choice?.message;
-  if (m?.tool_calls?.length) return `calls ${m.tool_calls.map(oaCall).join(", ")}`;
-  if (m?.refusal) return "refused";
-  if (typeof m?.content === "string" && m.content) return `says “${clip(m.content, 80)}”`;
-  return `stopped: ${choice?.finish_reason ?? "?"}`;
+/** OpenAI requests carry a system message, tool_calls or role "tool"; Anthropic keeps system outside messages. */
+function isOpenAIRequest(messages: OaMessage[]): boolean {
+  return messages.some((m) => m.role === "system" || m.role === "tool" || Array.isArray(m.tool_calls));
 }
 
-function openaiAsk(messages: OaMessage[]): string {
+function openaiSent(messages: OaMessage[]): LlmTurn {
   const turn = messages.filter((m) => m.role === "assistant").length + 1;
   const last = messages.at(-1);
-  if (last?.role !== "tool") return `turn ${turn}: “${clip(typeof last?.content === "string" ? last.content : "", 60)}”`;
+  if (last?.role !== "tool") return { turn, sent: { kind: "prompt", text: typeof last?.content === "string" ? last.content : "" } };
   // the trailing tool messages answer the assistant message just before them
   let i = messages.length;
   while (i > 0 && messages[i - 1]!.role === "tool") i--;
   const calls = messages[i - 1]?.tool_calls ?? [];
-  const names = messages.slice(i).map((t) => {
-    const c = calls.find((x) => x.id === t.tool_call_id);
-    const err = typeof t.content === "string" && /^error: |^the arguments were not valid JSON/.test(t.content);
-    return `${c?.function?.name ?? "tool"}${err ? " (error)" : ""}`;
-  });
-  return `turn ${turn}, after ${names.join(", ")}`;
+  return {
+    turn,
+    sent: {
+      kind: "results",
+      results: messages.slice(i).map((t) => {
+        const text = typeof t.content === "string" ? t.content : "";
+        return {
+          name: calls.find((x) => x.id === t.tool_call_id)?.function?.name ?? "tool",
+          error: /^error: |^the arguments were not valid JSON/.test(text),
+          last: lastLine(text),
+        };
+      }),
+    },
+  };
 }
 
-/** OpenAI requests start with a system message or carry tool_calls/role "tool"; Anthropic keeps system outside messages. */
-function isOpenAIRequest(j: Record<string, unknown>): boolean {
-  const ms = j.messages as OaMessage[];
-  return ms.some((m) => m.role === "system" || m.role === "tool" || Array.isArray(m.tool_calls));
+function openaiGot(j: Record<string, unknown>): LlmTurn["got"] | null {
+  if (j.error && typeof j.error === "object") return { kind: "error", text: clip((j.error as { message?: string }).message ?? "unknown") };
+  if (j.object !== "chat.completion" || !Array.isArray(j.choices)) return null;
+  const choice = j.choices[0] as { message?: OaMessage; finish_reason?: string } | undefined;
+  const m = choice?.message;
+  if (m?.tool_calls?.length) return { kind: "calls", calls: m.tool_calls.map(oaCall) };
+  if (m?.refusal) return { kind: "refused" };
+  if (typeof m?.content === "string" && m.content) return { kind: "says", text: clip(m.content, 80) };
+  return { kind: "stopped", reason: choice?.finish_reason ?? "?" };
+}
+
+// ---- lines ----
+
+const callLine = (c: ToolCall) => `${c.name}(${c.arg ?? ""})`;
+
+function askLine(t: LlmTurn): string {
+  if (t.sent.kind === "prompt") return `turn ${t.turn}: “${clip(t.sent.text, 60)}”`;
+  if (t.sent.kind === "results") return `turn ${t.turn}, after ${t.sent.results.map((r) => `${r.name}${r.error ? " (error)" : ""}`).join(", ")}`;
+  return `turn ${t.turn}`;
+}
+
+function answerLine(g: NonNullable<LlmTurn["got"]>): string {
+  switch (g.kind) {
+    case "calls":
+      return `calls ${g.calls.map(callLine).join(", ")}`;
+    case "says":
+      return `says “${g.text}”`;
+    case "error":
+      return `error: ${g.text}`;
+    case "refused":
+      return "refused";
+    case "stopped":
+      return `stopped: ${g.reason}`;
+  }
 }
 
 function generic(j: unknown, raw: string): string | null {
@@ -122,15 +194,20 @@ function generic(j: unknown, raw: string): string | null {
 }
 
 export function summarize(req: HttpRequest, res: HttpResponse | null): StepSummary {
-  const rj = json(req);
-  let ask: string | null = null;
-  if (rj && typeof rj === "object" && Array.isArray((rj as { messages?: unknown }).messages)) {
-    const r = rj as Record<string, unknown>;
-    ask = isOpenAIRequest(r) ? openaiAsk(r.messages as OaMessage[]) : anthropicAsk(r);
+  const rj = json(req) as { messages?: unknown } | undefined;
+  let turn: LlmTurn | undefined;
+  let openai = false;
+  if (rj && typeof rj === "object" && Array.isArray(rj.messages)) {
+    openai = isOpenAIRequest(rj.messages as OaMessage[]);
+    turn = openai ? openaiSent(rj.messages as OaMessage[]) : anthropicSent(rj.messages as { role: string; content: unknown }[]);
   }
-  if (!res) return { ask, answer: null };
+  const ask = turn ? askLine(turn) : null;
+  if (!res) return { ask, answer: null, ...(turn ? { turn } : {}) };
+
   const aj = json(res);
   const obj = aj && typeof aj === "object" && !Array.isArray(aj) ? (aj as Record<string, unknown>) : null;
-  const answer = (obj ? (anthropicAnswer(obj) ?? openaiAnswer(obj)) : null) ?? generic(aj, plainBody(res).toString("utf8"));
-  return { ask, answer };
+  const got = obj ? (openai ? openaiGot(obj) : (anthropicGot(obj) ?? openaiGot(obj))) : null;
+  if (turn && got) turn.got = got;
+  const answer = got ? answerLine(got) : generic(aj, plainBody(res).toString("utf8"));
+  return { ask, answer, ...(turn ? { turn } : {}) };
 }

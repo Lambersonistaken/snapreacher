@@ -1,12 +1,12 @@
 // "How to read this page": the three ideas behind the UI, and what each chip means.
-import { RiArrowLeftRightLine, RiCameraLensLine, RiCornerDownRightLine, RiGitBranchLine } from "@remixicon/react";
+import { RiArrowGoBackLine, RiArrowLeftRightLine, RiCameraLensLine, RiCornerDownRightLine } from "@remixicon/react";
 import { CloseButton } from "@/components/base/buttons/close-button";
 import { SourceChip } from "./bits";
 
 const IDEAS = [
-  { icon: RiCameraLensLine, title: "Every call is a step", text: "with a snapshot of the whole machine" },
-  { icon: RiGitBranchLine, title: "Fork any step", text: "to rerun the agent from that moment" },
-  { icon: RiArrowLeftRightLine, title: "Compare", text: "to see where two runs went different ways" },
+  { icon: RiCameraLensLine, title: "Every model call is a step.", text: "The agent's whole computer is saved just before it." },
+  { icon: RiArrowGoBackLine, title: "Restart from any step.", text: "The agent picks up from that exact moment, with any answer you choose." },
+  { icon: RiArrowLeftRightLine, title: "Compare runs", text: "to see where they went different ways." },
 ];
 
 export function Guide({ onClose }: { onClose: () => void }) {
@@ -27,16 +27,16 @@ export function Guide({ onClose }: { onClose: () => void }) {
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-separator-border pt-3 text-caption-1-regular text-text-tertiary">
         <span className="flex items-center gap-1.5">
-          <SourceChip source="live" /> real API
+          <SourceChip source="live" /> the real model answered
         </span>
         <span className="flex items-center gap-1.5">
-          <SourceChip source="recorded" /> played back
+          <SourceChip source="recorded" /> played back from an earlier run
         </span>
         <span className="flex items-center gap-1.5">
-          <SourceChip source="edited" /> your edit
+          <SourceChip source="edited" /> an answer you wrote
         </span>
         <span className="flex items-center gap-1.5">
-          <RiCornerDownRightLine className="size-3.5 text-foreground-icon-tertiary" aria-hidden /> from before the fork
+          <RiCornerDownRightLine className="size-3.5 text-foreground-icon-tertiary" aria-hidden /> happened before the restart
         </span>
       </div>
     </section>

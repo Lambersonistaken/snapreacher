@@ -1,6 +1,6 @@
 // Fork dialog, branch diff and clone-safety panel.
 import { useEffect, useState } from "react";
-import { RiGitBranchLine } from "@remixicon/react";
+import { RiArrowGoBackLine } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
 import { Chip } from "@/components/base/badges/chip";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "@/components/base/modal/modal";
@@ -78,22 +78,26 @@ export function ForkDialog({ branch, step, onClose, onForked }: { branch: Branch
   return (
     <Modal isOpen onOpenChange={(open) => !open && onClose()} size="lg">
       <ModalHeader
-        icon={RiGitBranchLine}
-        title={`Fork from step ${step.seq}`}
-        description={`Restarts the agent on a new machine at the exact moment of this call (${shortUrl(step.url)}). What should it get back?`}
+        icon={RiArrowGoBackLine}
+        title={`Restart from step ${step.seq}`}
+        description={
+          step.kind === "llm"
+            ? "A copy of the agent's computer starts at the exact moment of this call, files and all. The original run stays as it is. What should the model answer this time?"
+            : `A copy of the agent's computer starts at the exact moment of this call (${shortUrl(step.url)}). The original run stays as it is. What should come back?`
+        }
       />
       <ModalBody className="flex flex-col gap-4">
         <SegmentedControl
-          aria-label="Answer for the forked call"
+          aria-label="Answer for the restarted call"
           selectedKeys={[answer]}
           onSelectionChange={(keys) => {
             const k = [...keys][0];
             if (k) setAnswer(k as Answer);
           }}
         >
-          <SegmentedControlItem id="live">{step.kind === "llm" ? "Ask again" : "Call it live"}</SegmentedControlItem>
+          <SegmentedControlItem id="live">{step.kind === "llm" ? "Ask the model again" : "Call it again"}</SegmentedControlItem>
           <SegmentedControlItem id="recorded">Same answer</SegmentedControlItem>
-          <SegmentedControlItem id="edited">Edit the answer</SegmentedControlItem>
+          <SegmentedControlItem id="edited">Write the answer</SegmentedControlItem>
         </SegmentedControl>
         {answer === "edited" ? (
           <div className="flex flex-col gap-3">
@@ -110,7 +114,7 @@ export function ForkDialog({ branch, step, onClose, onForked }: { branch: Branch
               fieldClassName="font-mono"
               hint={
                 step.kind === "llm"
-                  ? "Change what the model said or which tool it calls. Later calls go live."
+                  ? "This is the model's answer as it was recorded. Change what it says or which tool it calls; the agent continues from your version, and later calls go to the real model."
                   : "Starts from the recorded answer. Later calls go live."
               }
             />
@@ -118,9 +122,9 @@ export function ForkDialog({ branch, step, onClose, onForked }: { branch: Branch
         ) : (
           <p className="text-body-2-regular text-text-secondary">
             {answer === "recorded"
-              ? "Same answer again. Later calls are replayed too, until the agent asks something new."
+              ? "The model's recorded answer is given again, and so are the later ones, until the agent does something different. Useful to check the run is repeatable. Costs nothing."
               : step.kind === "llm"
-                ? "The model is asked again from this moment: a second attempt to compare with the first. Uses your API key."
+                ? "The real model is asked the same question again, from the same moment. It may decide differently, so you get a second attempt to compare with the first. Uses your API key."
                 : "This call and the ones after it go to the real API again."}
           </p>
         )}
@@ -130,8 +134,8 @@ export function ForkDialog({ branch, step, onClose, onForked }: { branch: Branch
         <Button variant="secondary" onClick={onClose}>
           Cancel
         </Button>
-        <Button leadingIcon={RiGitBranchLine} onClick={submit} disabled={busy}>
-          {busy ? "Forking…" : "Fork"}
+        <Button leadingIcon={RiArrowGoBackLine} onClick={submit} disabled={busy}>
+          {busy ? "Restarting…" : "Restart"}
         </Button>
       </ModalFooter>
     </Modal>
@@ -156,7 +160,7 @@ export function DiffView({ branch, branches }: { branch: Branch; branches: Branc
   const otherSteps = usePoll(other ? () => api.steps(other) : null, 3000, [other]);
   const thisSteps = usePoll(() => api.steps(branch.id), 3000, [branch.id]);
   const said = (list: Step[] | undefined, seq: number) => list?.find((x) => x.seq === seq)?.summary?.answer ?? null;
-  if (!others.length) return <Empty>Nothing to compare yet. Fork a step or replay the run first.</Empty>;
+  if (!others.length) return <Empty>Nothing to compare yet. Restart from a step, or replay the run, first.</Empty>;
   const label = (id: string) => {
     const b = branches.find((x) => x.id === id);
     return b ? branchLabel(b) : id;
@@ -256,16 +260,16 @@ function Where({ r }: { r: { requestPaths: string[]; responsePaths: string[]; he
 export function ClonePanel({ branchId }: { branchId: string }) {
   const ev = usePoll(() => api.clones(branchId), 3000, [branchId]);
   if (!ev.data) return <Empty>{ev.error ?? "Loading…"}</Empty>;
-  if (!ev.data.length) return <Empty>Nothing to show: this run is not a fork.</Empty>;
+  if (!ev.data.length) return <Empty>Nothing to show: this is an original run, not a restart.</Empty>;
   return (
     <div className="flex flex-col gap-3">
       <p className="max-w-3xl text-body-2-regular text-text-secondary">
-        A fork copies memory, random-number state included. Before it continues, each fork gets fresh randomness, so sibling forks never repeat each other's ids or keys.
+        A restart copies the computer's memory, including the state programs use to make random numbers. Without a fix, two restarts would produce the same "random" ids and keys. Before each copy continues, Snapreacher gives every program fresh randomness.
       </p>
       <Table aria-label="Clone events" size="sm">
         <TableHeader>
           <TableColumn isRowHeader>
-            <Hint label="Generation">How many times this branch's line has been cloned: 0 is the original machine, 1 its first fork, and so on.</Hint>
+            <Hint label="Generation">How many copies deep this run is: 0 is the original computer, 1 a copy of it, 2 a copy of a copy.</Hint>
           </TableColumn>
           <TableColumn>
             <Hint label="Was">The branch the machine belonged to before it woke up as a clone.</Hint>
@@ -283,7 +287,7 @@ export function ClonePanel({ branchId }: { branchId: string }) {
             <Hint label="Before resend">Time from waking up to sending the pending call again: entropy, clock and every process's acknowledgement.</Hint>
           </TableColumn>
           <TableColumn>
-            <Hint label="Clone safety">off means a stock run, kept for the evaluation: forks of it repeat each other's random values.</Hint>
+            <Hint label="Clone safety">off means the fix was turned off on purpose (for the measurements): copies of that run repeat each other's random values.</Hint>
           </TableColumn>
         </TableHeader>
         <TableBody items={ev.data}>
