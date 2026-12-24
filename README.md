@@ -172,4 +172,4 @@ Without Virtax, `npm run gateway` uses a mock provider, and `npm test` runs the 
 
 ## License
 
-Apache-2.0
+Apache-2.0, see [LICENSE](LICENSE).
