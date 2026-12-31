@@ -40,7 +40,7 @@ async function body(req: IncomingMessage): Promise<unknown> {
 }
 
 function send(res: ServerResponse, status: number, value: unknown): void {
-  res.writeHead(status, { "content-type": "application/json" });
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); // polled every few seconds: never from a cache
   res.end(JSON.stringify(value, null, 2));
 }
 
@@ -123,5 +123,8 @@ export function startApi(store: Store, orch: Orchestrator, port: number, webDir?
       send(res, e instanceof z.ZodError ? 400 : 500, { error: (e as Error).message });
     }
   });
+  // the UI polls through SSH tunnels: keep its connections open well past the poll interval, so a request never meets a connection the server is closing
+  server.keepAliveTimeout = 120_000;
+  server.headersTimeout = 125_000;
   server.listen(port, "127.0.0.1", () => console.error(`[api] http://127.0.0.1:${port}`));
 }

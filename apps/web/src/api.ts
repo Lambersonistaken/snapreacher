@@ -127,7 +127,9 @@ export interface BranchDiff {
 }
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, { ...init, headers: { "content-type": "application/json", ...init?.headers } });
+  // a reading request that hangs (a kept-alive connection dropped somewhere on the way) is given up after 10 s, so the next poll can go
+  const signal = init?.method && init.method !== "GET" ? undefined : AbortSignal.timeout(10_000);
+  const res = await fetch(path, { cache: "no-store", signal, ...init, headers: { "content-type": "application/json", ...init?.headers } });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error((body as { error?: string }).error ?? `${res.status} ${res.statusText}`);
   return body as T;

@@ -51,8 +51,9 @@ export function App() {
   }, [runs.data, runId]);
   useEffect(() => {
     // only when nothing is selected: a branch just made by a fork or replay is not in the list until the next poll
-    if (branches.data?.length && !branchId) setBranchId(branches.data[0]!.id);
-  }, [branches.data, branchId]);
+    // and only from this run's list: right after switching runs the poll still holds the previous run's branches
+    if (branches.data?.length && !branchId && branches.data[0]!.run_id === runId) setBranchId(branches.data[0]!.id);
+  }, [branches.data, branchId, runId]);
   useEffect(() => {
     const p = new URLSearchParams();
     if (runId) p.set("run", runId);

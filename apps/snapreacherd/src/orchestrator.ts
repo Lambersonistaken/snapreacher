@@ -178,9 +178,16 @@ export class Orchestrator {
     await this.provider.deleteMachine(machineId);
   }
 
-  async readFile(machineId: string, path: string): Promise<string> {
-    const r = await this.provider.exec(machineId, ["cat", path]);
-    return r.stdout;
+  /** Reads a file on a machine. Gives up after a few seconds: a busy machine can take long to answer an exec. */
+  async readFile(machineId: string, path: string, timeoutMs = 3000): Promise<string> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`reading ${path} took over ${timeoutMs} ms`)), timeoutMs); });
+    try {
+      const r = await Promise.race([this.provider.exec(machineId, ["cat", path]), late]);
+      return r.stdout;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private async waitFor(machineId: string, path: string, timeoutMs: number): Promise<void> {

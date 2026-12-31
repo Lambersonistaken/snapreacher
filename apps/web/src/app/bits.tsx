@@ -24,8 +24,11 @@ export function usePoll<T>(load: (() => Promise<T>) | null, ms: number, deps: un
 
   useEffect(() => {
     let alive = true;
+    let inflight = false;
+    // one request at a time per poll: a slow answer must not pile up and use the browser's few connections to the host
     const run = async () => {
-      if (!loadRef.current) return;
+      if (!loadRef.current || inflight) return;
+      inflight = true;
       try {
         const v = await loadRef.current();
         if (alive) {
@@ -34,6 +37,8 @@ export function usePoll<T>(load: (() => Promise<T>) | null, ms: number, deps: un
         }
       } catch (e) {
         if (alive) setError((e as Error).message);
+      } finally {
+        inflight = false;
       }
     };
     void run();
