@@ -140,6 +140,11 @@ export const api = {
   clones: (branchId: string) => call<CloneEvent[]>(`/branches/${branchId}/clones`),
   artifact: (sha: string) => call<HttpMessage>(`/artifacts/${sha}?plain=1`),
   diff: (a: string, b: string) => call<BranchDiff>(`/diff?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`),
+  forkMany: (branchId: string, seq: number, policy: Policy, count: number) =>
+    call<{ branches: { branchId: string; machineId: string; forkMs: number }[]; wallMs: number }>("/forks", {
+      method: "POST",
+      body: JSON.stringify({ branchId, seq, policy, count }),
+    }),
   fork: (branchId: string, seq: number, policy: Policy) =>
     call<{ branchId: string; machineId: string; forkMs: number }>("/forks", { method: "POST", body: JSON.stringify({ branchId, seq, policy }) }),
   /** A file on a branch's machine, e.g. the agent's /opt/agent/result.json. */

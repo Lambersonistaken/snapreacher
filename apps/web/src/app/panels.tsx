@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { RiArrowGoBackLine, RiEditLine, RiRefreshLine, RiRepeatLine } from "@remixicon/react";
 import { Radio, RadioGroup } from "react-aria-components";
+import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { Button } from "@/components/base/buttons/button";
 import { Chip } from "@/components/base/badges/chip";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "@/components/base/modal/modal";
@@ -22,9 +23,22 @@ const OPTIONS: { id: Answer; icon: typeof RiRefreshLine; title: string; text: st
 ];
 
 /** Fork step `step` of `branch` into a new live machine. */
-export function ForkDialog({ branch, step, onClose, onForked }: { branch: Branch; step: Step | null; onClose: () => void; onForked: (branchId: string) => void }) {
+export function ForkDialog({
+  branch,
+  step,
+  onClose,
+  onForked,
+}: {
+  branch: Branch;
+  step: Step | null;
+  onClose: () => void;
+  onForked: (branchId: string, note: string) => void;
+}) {
   // a model call is most often asked again (a new attempt from the same moment); a tool call, edited
   const [answer, setAnswer] = useState<Answer>(step?.kind === "llm" ? "live" : "edited");
+  // several copies only make sense when the model answers (each copy can then decide differently)
+  const [copies, setCopies] = useState(1);
+  const n = answer === "recorded" ? 1 : copies;
   const [status, setStatus] = useState("200");
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
@@ -72,8 +86,13 @@ export function ForkDialog({ branch, step, onClose, onForked }: { branch: Branch
         }
         policy = { mode: "edited", parentBranchId: source, then: "live", edits: { [String(step.seq)]: { status: code, headers: { "content-type": ctype }, bodyB64: toB64(body) } } };
       }
-      const r = await api.fork(source, step.seq, policy);
-      onForked(r.branchId);
+      if (n > 1) {
+        const r = await api.forkMany(source, step.seq, policy, n);
+        onForked(r.branches[0]!.branchId, `${n} copies started in ${r.wallMs} ms`);
+      } else {
+        const r = await api.fork(source, step.seq, policy);
+        onForked(r.branchId, `Restarted in ${r.forkMs} ms`);
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -119,6 +138,28 @@ export function ForkDialog({ branch, step, onClose, onForked }: { branch: Branch
             </Radio>
           ))}
         </RadioGroup>
+        {answer !== "recorded" ? (
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-border-button-default px-3 py-2">
+            <span className="flex flex-col">
+              <span className="text-body-2-semibold text-text-primary">Copies</span>
+              <span className="text-caption-1-regular text-text-secondary">Each copy starts from this moment and goes its own way</span>
+            </span>
+            <SegmentedControl
+              aria-label="How many copies"
+              selectedKeys={[String(copies)]}
+              onSelectionChange={(keys) => {
+                const k = [...keys][0];
+                if (k) setCopies(Number(k));
+              }}
+            >
+              {[1, 4, 8].map((c) => (
+                <SegmentedControlItem key={c} id={String(c)}>
+                  {String(c)}
+                </SegmentedControlItem>
+              ))}
+            </SegmentedControl>
+          </div>
+        ) : null}
         {answer === "edited" ? (
           <div className="flex flex-col gap-3">
             <Input label="Status" value={status} onChange={setStatus} inputMode="numeric" className="max-w-40" inputDir="ltr" />
@@ -143,7 +184,7 @@ export function ForkDialog({ branch, step, onClose, onForked }: { branch: Branch
           Cancel
         </Button>
         <Button leadingIcon={RiArrowGoBackLine} onClick={submit} disabled={busy}>
-          {busy ? "Restarting…" : "Restart"}
+          {busy ? "Restarting…" : n > 1 ? `Restart ${n} copies` : "Restart"}
         </Button>
       </ModalFooter>
     </Modal>

@@ -15,7 +15,7 @@ import { Empty, usePoll } from "./app/bits";
 import { Guide } from "./app/guide";
 import { Logo } from "./app/logo";
 import { StatusDot } from "@/components/base/badges/status-dot";
-import { Outcome } from "./app/outcome";
+import { Outcome, Siblings } from "./app/outcome";
 import { ClonePanel, DiffView, ForkDialog } from "./app/panels";
 import { Timeline } from "./app/timeline";
 
@@ -176,7 +176,7 @@ export function App() {
           <section className="min-w-0 rounded-3xl border border-border-button-default bg-background-primary-default p-4">
             {branch ? (
               <>
-                <BranchHeader branch={branch} branches={branches.data ?? []} steps={steps.data} run={run} />
+                <BranchHeader branch={branch} branches={branches.data ?? []} steps={steps.data} run={run} onSelect={setBranchId} />
                 <Tabs selectedKey={tab} onSelectionChange={(k) => setTab(k as TabKey)} className="mt-3">
                   <TabList aria-label="Views">
                     <Tab id="timeline" icon={RiTimeLine} count={steps.data?.length}>
@@ -212,11 +212,12 @@ export function App() {
           branch={branch}
           step={forkStep}
           onClose={() => setForkStep(null)}
-          onForked={(id) => {
+          onForked={(id, note) => {
             setForkStep(null);
             branches.reload();
             setBranchId(id);
             setTab("timeline");
+            setNotice(note);
           }}
         />
       ) : null}
@@ -241,7 +242,19 @@ function TaskLine({ run }: { run: Run }) {
   );
 }
 
-function BranchHeader({ branch, branches, steps, run }: { branch: Branch; branches: Branch[]; steps: Step[] | undefined; run?: Run }) {
+function BranchHeader({
+  branch,
+  branches,
+  steps,
+  run,
+  onSelect,
+}: {
+  branch: Branch;
+  branches: Branch[];
+  steps: Step[] | undefined;
+  run?: Run;
+  onSelect: (id: string) => void;
+}) {
   const own = steps?.filter((s) => !s.inherited_from).length ?? 0;
   const inherited = (steps?.length ?? 0) - own;
   return (
@@ -264,6 +277,7 @@ function BranchHeader({ branch, branches, steps, run }: { branch: Branch; branch
         </TooltipTrigger>
       </div>
       <Outcome branch={branch} />
+      <Siblings branch={branch} branches={branches} onSelect={onSelect} />
     </div>
   );
 }

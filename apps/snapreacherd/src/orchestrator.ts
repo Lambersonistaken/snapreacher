@@ -139,6 +139,18 @@ export class Orchestrator {
   }
 
   /**
+   * N restarts of the same step at once: N machines from one Point, each its own branch. With a
+   * live answer every copy asks the model on its own, so they can take N different paths.
+   */
+  async forkMany(o: { branchId: string; seq: number; policy?: BranchPolicy; count: number }) {
+    const t0 = performance.now();
+    const branches = await Promise.all(Array.from({ length: o.count }, () => this.fork(o)));
+    const wallMs = Math.round(performance.now() - t0);
+    this.log(`fan-out ${o.branchId}#${o.seq} ×${o.count} in ${wallMs} ms`);
+    return { branches, wallMs };
+  }
+
+  /**
    * Replay a branch from the start: a fresh fork of the run's template Point, the
    * same task, every call answered from the recording while it still matches
    * (method, URL, body). The first call that does not match goes live and is the

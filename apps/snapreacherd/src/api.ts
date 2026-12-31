@@ -14,7 +14,7 @@ const Template = z.object({ agent: z.string().optional(), image: z.string().opti
 const Run = z.object({ templateId: z.string(), task: z.record(z.unknown()).default({}), cloneSafe: z.boolean().optional() });
 const Replay = z.object({ branchId: z.string() });
 const Again = z.object({ runId: z.string() });
-const Fork = z.object({ branchId: z.string(), seq: z.number().int().positive(), policy: BranchPolicy.optional() });
+const Fork = z.object({ branchId: z.string(), seq: z.number().int().positive(), policy: BranchPolicy.optional(), count: z.number().int().min(1).max(16).optional() });
 
 // Artifacts never change (content addressed), so a summary is worked out once per request/answer pair.
 const summaries = new Map<string, StepSummary>();
@@ -85,7 +85,11 @@ export function startApi(store: Store, orch: Orchestrator, port: number, webDir?
         if (!a || !b) return send(res, 400, { error: "a and b are branch ids" });
         return send(res, 200, diffBranches(store, a, b));
       }
-      if (req.method === "POST" && url.pathname === "/forks") return send(res, 201, await orch.fork(Fork.parse(await body(req))));
+      if (req.method === "POST" && url.pathname === "/forks") {
+        const f = Fork.parse(await body(req));
+        // count > 1: several restarts of the same step at once ({ branches, wallMs }); else one ({ branchId, ... })
+        return send(res, 201, f.count && f.count > 1 ? await orch.forkMany({ ...f, count: f.count }) : await orch.fork(f));
+      }
       if (req.method === "GET" && url.pathname === "/runs") return send(res, 200, store.listRuns());
       if (req.method === "GET" && parts[0] === "runs" && parts[2] === "branches") return send(res, 200, store.branchesOf(parts[1]!));
       if (req.method === "GET" && parts[0] === "branches" && parts[2] === "steps") {

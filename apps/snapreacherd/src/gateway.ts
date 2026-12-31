@@ -254,7 +254,7 @@ export class Gateway {
     let diverged = 0;
     let upstreamMs: number | null = null;
     try {
-      const planned = this.planned(policy, seq, reqHash);
+      const planned = this.retryOf(branchId, seq, reqHash) ?? this.planned(policy, seq, reqHash);
       if (planned) answer = planned;
       else {
         // diverged: the policy wanted a recorded answer and had none that matched
@@ -283,6 +283,19 @@ export class Gateway {
     return answer;
   }
 
+  /**
+   * The agent's HTTP client sent the call it just made again: answer it the same way.
+   * This happens on every restart from an old Point: the copy wakes with its monotonic clock
+   * moved on by the Point's age, the client's request timeout fires at once, and it retries
+   * before the answer to the held call arrives. Without this, a restart with an edited or
+   * recorded answer would hand that answer to the abandoned attempt and send the retry live.
+   */
+  private retryOf(branchId: string, seq: number, reqHash: string): Answer | undefined {
+    const prev = seq > 1 ? this.store.getStep(branchId, seq - 1) : undefined;
+    if (!prev?.response_artifact || prev.req_hash !== reqHash || prev.status !== "done") return undefined;
+    return { response: this.store.getArtifact<HttpResponse>(prev.response_artifact), source: prev.response_source as Answer["source"] };
+  }
+
   /** A response decided by the policy, or undefined to go live. */
   private planned(policy: BranchPolicy, seq: number, reqHash: string): Answer | undefined {
     if (policy.mode === "live") return undefined;
@@ -291,10 +304,15 @@ export class Gateway {
       if (edit) return { response: edit, source: "edited" };
       if (policy.then === "live") return undefined;
     }
-    const recorded = this.store.getStep(policy.parentBranchId, seq);
-    if (recorded?.response_artifact && recorded.req_hash === reqHash) {
+    // Same seq first. Failing that, the parent's step with the same request: a retry above shifts
+    // the copy's seqs by one, and the request hash covers the whole conversation so far.
+    let recorded = this.store.getStep(policy.parentBranchId, seq);
+    if (!(recorded?.response_artifact && recorded.req_hash === reqHash)) {
+      recorded = this.store.effectiveSteps(policy.parentBranchId).find((s) => s.req_hash === reqHash && s.response_artifact && s.status === "done");
+    }
+    if (recorded?.response_artifact) {
       return { response: this.store.getArtifact<HttpResponse>(recorded.response_artifact), source: "recorded" };
     }
-    return undefined; // mismatch or nothing recorded: live, marked diverged
+    return undefined; // nothing recorded for this request: live, marked diverged
   }
 }

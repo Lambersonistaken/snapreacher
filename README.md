@@ -15,7 +15,7 @@ Tracing tools (Langfuse, LangSmith, Phoenix) record what the agent *said*. They 
 ## What Snapreacher does
 
 1. **Record.** The agent runs unmodified in a Virtax machine. Each of its outbound HTTPS calls (to OpenAI, Anthropic or anything else) goes through Snapreacher. The call is held while the machine is saved as a Virtax **Point**, then sent on. Every call becomes a step with a Point.
-2. **Restart.** Pick a step and choose what the model should answer this time: ask the real model again, give the recorded answer, or write your own. A new machine starts from that step's Point in about 100 ms, already blocked inside that exact call. It gets your answer and carries on: same files, same processes, same memory.
+2. **Restart.** Pick a step and choose what the model should answer this time: ask the real model again, give the recorded answer, or write your own. A new machine starts from that step's Point in about 100 ms, already blocked inside that exact call. It gets your answer and carries on: same files, same processes, same memory. Ask for 4 or 8 copies and they all start from that moment, each on its own machine, and show up side by side.
 3. **Compare.** Two runs are lined up step by step, showing where they split and what changed.
 4. **Replay.** A run can be replayed from the start with its recorded answers, and Snapreacher reports the first step where the agent did something different.
 5. **Clone safety.** A copy of a running machine also copies its programs' random-number state, so two restarts would draw the same "random" ids and keys. Snapreacher measures this and fixes it before each copy continues (see [Clone safety](#clone-safety)).
@@ -106,6 +106,8 @@ The kernel is fine thanks to vmgenid, but user-space programs are not. Snapreach
 
 Cost: under 1 µs per random call, and about 135 ms per restart for the notice and acks.
 
+**Use it without Snapreacher.** The preloads and a small notice daemon are packaged in [guest/clonesafe](guest/clonesafe) for anyone who forks running machines on Virtax: copy the folder into your image, set `NODE_OPTIONS` and `PYTHONPATH`, and every fork draws its own randomness. [guest/clonesafe/example/demo.sh](guest/clonesafe/example/demo.sh) shows it on plain Virtax with `vx` and nothing else.
+
 ## Numbers
 
 Measured on a deliberately unfavourable setup: three levels of nesting (a boxd machine → a QEMU VM → single-node Virtax 0.1.20). Absolute times on bare metal will be lower, so the ratios are the point.
@@ -118,8 +120,11 @@ Measured on a deliberately unfavourable setup: three levels of nesting (a boxd m
 | Cold boot of the same agent machine, for comparison | ~7 s (about **50×** slower) |
 | Real coding-agent run (OpenAI `gpt-5.4-mini`) | 10 model calls, 9/9 tests passing, 3 files fixed |
 | Restart of that run at step 3, model asked again | also 9/9, by a different path (split at step 3) |
+| 4 copies of one step at once | all 4 machines running in 2.8 s, all finished in 32–45 s |
+| 8 copies at once | all started in 10.1 s; 8 nested restores saturate this 6-vCPU host |
+| Restart at step 9 instead of running again | **0.25 s** instead of 31.5 s and 12.4k of the run's 18.1k input tokens |
 
-Results and scripts: [bench/results](bench/results), [bench/coding-agent.sh](bench/coding-agent.sh), [bench/clone-safety.sh](bench/clone-safety.sh), [bench/e2e-toy.sh](bench/e2e-toy.sh).
+Results and scripts: [bench/results](bench/results) (parallel restarts and restart-vs-rerun in [2026-12-31-parallel-restarts.md](bench/results/2026-12-31-parallel-restarts.md)), [bench/coding-agent.sh](bench/coding-agent.sh), [bench/clone-safety.sh](bench/clone-safety.sh), [bench/restart-vs-rerun.sh](bench/restart-vs-rerun.sh), [bench/e2e-toy.sh](bench/e2e-toy.sh).
 
 ## Run it
 
@@ -145,7 +150,7 @@ LLM=openai bash bench/coding-agent.sh      # or no LLM=… for Claude, with ANTH
 
 The script starts snapreacherd (the API and the UI on `127.0.0.1:7780`), builds the agent template, runs the agent, restarts step 3, and prints the steps, the comparison and the clone report. To open the UI from another machine, forward the port over SSH (`infra/boxd/ui-tunnel.sh` does it for the boxd setup). Once a template exists, **New run** in the UI starts the agent again on the same task, and **Restart here** on any step forks it.
 
-Without Virtax, `npm run gateway` uses a mock provider, and `npm test` runs the unit tests.
+Without Virtax, `npm run gateway` uses a mock provider, and `npm test` runs the tests. They include the gateway against the real guest channel over TCP, with the link cut mid-call, after an answer was lost, and through repeated drops: every call reaches upstream exactly once and gets its own answer, and a clone is told apart by its tunnel ([gateway.test.ts](apps/snapreacherd/src/gateway.test.ts)).
 
 ## Repository
 
@@ -154,7 +159,7 @@ Without Virtax, `npm run gateway` uses a mock provider, and `npm test` runs the 
 | [apps/snapreacherd](apps/snapreacherd) | Host service: HTTP API, orchestrator, record/replay gateway, SQLite store, secret injection |
 | [apps/web](apps/web) | The UI: steps, restart dialog, comparison, clone-safety reports ([BoardUI](https://www.boardui.com), MIT) |
 | [guest/guestd](guest/guestd) | In-machine HTTPS proxy, call channel over the tunnel, clone handshake |
-| [guest/clonesafe](guest/clonesafe) | Node preload and Python `sitecustomize` for clone safety |
+| [guest/clonesafe](guest/clonesafe) | Clone safety you can use on its own: Node preload, Python `sitecustomize`, a notice daemon and a plain-Virtax demo |
 | [guest/image](guest/image) | Boot script for the agent template |
 | [packages/core](packages/core) | Shared schemas and channel frames |
 | [packages/virtax-adapter](packages/virtax-adapter) | `ComputeProvider` interface, with the Virtax implementation and a mock |
@@ -168,6 +173,8 @@ Without Virtax, `npm run gateway` uses a mock provider, and `npm test` runs the 
 - **Single node.** Points and restarts stay on one worker. Live migration and cross-node restarts are not used.
 - **HTTP only.** A step is an outbound HTTP(S) call. Raw TCP and UDP are blocked, not recorded.
 - **Clone safety covers Node and Python RNGs, and the kernel via vmgenid.** Randomness held inside OpenSSL (e.g. key generation) and other runtimes is not covered yet.
+- **Old Points make the agent retry.** A copy of a Point that is days old wakes with its clock moved on, and the agent's HTTP client times out the held call at once and sends it again. The gateway answers that repeat with the restart's answer, so the result is right, but the step shows up twice.
+- **Points are never deleted.** Every step keeps one, so the Virtax pool fills up over many runs, and once it is full a new copy blocks on its first disk write. [infra/boxd/prune.mjs](infra/boxd/prune.mjs) removes the machines and Points of every run you don't keep.
 - **Nested numbers.** All timings above are from three levels of nesting. They are honest, not flattering.
 
 ## License
