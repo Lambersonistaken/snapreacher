@@ -2,6 +2,8 @@
 
 **Restart an AI agent from any step.** Snapreacher runs an agent inside a [Virtax](https://virtax.dev) machine and saves the whole machine (memory, processes, disk) before every model call. Any step can then be restarted in about 0.1 s, with the same answer, a fresh one, or one you write, and the original run stays as it is.
 
+**▶ Demo video (3 min): [youtu.be/8xBsnR53MkY](https://youtu.be/8xBsnR53MkY)**
+
 ![Snapreacher: the steps of a coding-agent run, restarted at step 3](docs/img/ui-steps.png)
 
 Built for the [Virtax holiday hackathon](https://virtax.dev/hackathon/) (21 Dec 2026 – 2 Jan 2027).
