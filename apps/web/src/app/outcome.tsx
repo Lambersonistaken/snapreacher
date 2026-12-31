@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { Button as AriaButton } from "react-aria-components";
 import { Chip } from "@/components/base/badges/chip";
 import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
-import { api, type Branch } from "@/api";
+import { api, policyOf, type Branch } from "@/api";
 import { cx } from "@/utils/cx";
 import { TestMeter, usePoll } from "./bits";
 
@@ -120,7 +120,16 @@ function Tests({ text }: { text: string }) {
  */
 export function Siblings({ branch, branches, onSelect }: { branch: Branch; branches: Branch[]; onSelect: (id: string) => void }) {
   if (!branch.parent_branch_id || !branch.fork_seq) return null;
-  const group = branches.filter((b) => b.parent_branch_id === branch.parent_branch_id && b.fork_seq === branch.fork_seq);
+  // copies started together: same step, same kind of answer, created within a few seconds of each other
+  // (a later restart of the same step is its own run of copies, not one more of these)
+  const mode = policyOf(branch).mode;
+  const group = branches.filter(
+    (b) =>
+      b.parent_branch_id === branch.parent_branch_id &&
+      b.fork_seq === branch.fork_seq &&
+      policyOf(b).mode === mode &&
+      Math.abs(b.created_at - branch.created_at) < 15_000,
+  );
   if (group.length < 2) return null;
   return (
     <section aria-label="Copies of this restart" className="flex flex-col gap-2">

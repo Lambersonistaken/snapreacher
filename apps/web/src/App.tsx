@@ -15,6 +15,7 @@ import { Empty, usePoll } from "./app/bits";
 import { Guide } from "./app/guide";
 import { Logo } from "./app/logo";
 import { StatusDot } from "@/components/base/badges/status-dot";
+import { Spinner } from "@/components/base/spinner/spinner";
 import { Outcome, Siblings } from "./app/outcome";
 import { ClonePanel, DiffView, ForkDialog } from "./app/panels";
 import { Timeline } from "./app/timeline";
@@ -75,6 +76,13 @@ export function App() {
   }, []);
 
   const branch = branches.data?.find((b) => b.id === branchId);
+  // a selected branch that never shows up (an old link, a deleted run): after a while fall back to the run's first branch
+  const missing = !!branchId && !!branches.data && !branch;
+  useEffect(() => {
+    if (!missing) return;
+    const t = setTimeout(() => setBranchId(undefined), 30_000);
+    return () => clearTimeout(t);
+  }, [missing, branchId]);
   const run = runs.data?.find((r) => r.id === runId);
 
   const replay = async () => {
@@ -201,6 +209,14 @@ export function App() {
                   </TabPanel>
                 </Tabs>
               </>
+            ) : branchId ? (
+              // a branch just made by a restart, New run or replay: it shows up with the next poll of the list
+              <Empty>
+                <span className="inline-flex items-center gap-2">
+                  <Spinner size="sm" />
+                  Starting…
+                </span>
+              </Empty>
             ) : (
               <Empty>Pick a run.</Empty>
             )}
